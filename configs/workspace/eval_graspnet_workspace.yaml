@@ -9,12 +9,12 @@ name: eval_graspnet_rs
 
 workspace:
   _target_: grasp6d_real.workspace.eval_graspnet_workspace.EvalGraspNetWorkspace
-  output_dir: output/${name}
+  output_dir: outputs/${name}
   seed: 42
   device: cpu
 
 evaluation:
-  dump_dir: output/infer_cvae_rs
+  dump_dir: outputs/infer_cvae_rs
 
 hydra:
   run:

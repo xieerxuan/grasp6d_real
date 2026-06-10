@@ -9,7 +9,7 @@ name: infer_cvae_rs
 
 workspace:
   _target_: grasp6d_real.workspace.infer_cvae_workspace.InferCVAEWorkspace
-  output_dir: output/${name}
+  output_dir: outputs/${name}
   seed: 42
   device: cpu
 

@@ -35,8 +35,8 @@
 | T03 | DONE | 实现 `BaseWorkspace` 与统一脚本入口 | T02 | `base_workspace.py`、`train.py`、`infer.py`、`eval_graspnet.py`、`visualize.py` | train / infer / eval / vis 入口统一可运行 |
 | T04 | DONE | 检查 GraspNet 子集数据完整性 | T01 | 数据检查脚本或检查逻辑 | `scenes/`、`grasp_label/`、`collision_label/`、`models/` 路径齐全，缺失项有日志 |
 | T05 | DONE | 构建稳定 frame index | T04 | `grasp6d_real/graspnet/index_builder.py`、`data/index/graspnet_realsense_frames.jsonl` | dataset 不再动态扫描文件，index 可复用 |
-| T06 | TODO | 实现 depth 到 point cloud 转换 | T05 | `grasp6d_real/graspnet/depth_to_cloud.py` | 点云与 RGB 对齐，桌面连续，坐标不镜像、不倒置 |
-| T07 | TODO | 实现基础点云可视化 | T06 | `grasp6d_real/visualization/open3d_vis.py`、`vis_depth_cloud` 配置 | 可视化显示 RGB、Depth、Scene Cloud |
+| T06 | DONE | 实现 depth 到 point cloud 转换 | T05 | `grasp6d_real/graspnet/depth_to_cloud.py` | 点云与 RGB 对齐，桌面连续，坐标不镜像、不倒置 |
+| T07 | DONE | 实现基础点云可视化 | T06 | `grasp6d_real/visualization/open3d_vis.py`、`vis_depth_cloud` 配置 | 可视化显示 RGB、Depth、Scene Cloud |
 | T08 | TODO | 实现 object-level crop 与 local frame | T06 | `grasp6d_real/graspnet/object_crop.py` | 单个 crop 只含一个物体，`points_local` 中心接近原点 |
 | T09 | TODO | 实现 GT grasp 加载与 object 过滤 | T08 | `grasp6d_real/graspnet/label_adapter.py` | 同一 object 的 GT grasp 可正确筛出并落在物体附近 |
 | T10 | TODO | 实现 grasp pose 的 local/camera frame 转换 | T09 | `LocalGraspLabel` 与变换逻辑 | local 转回 camera 后与 API 原始 grasp 重合 |

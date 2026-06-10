@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from grasp6d_real.graspnet.depth_to_cloud import depth_to_cloud
+from grasp6d_real.graspnet.io import load_rgbd_frame
+from grasp6d_real.visualization.open3d_vis import save_and_show_scene_cloud, save_rgb_depth_artifacts
 from grasp6d_real.workspace.base_workspace import BaseWorkspace
 
 
@@ -7,5 +10,76 @@ class VisualizeWorkspace(BaseWorkspace):
     mode = "visualize"
 
     def _run(self) -> dict:
-        self.logger.info("visualization workspace skeleton ready")
+        if self.name == "vis_depth_cloud":
+            return self._run_vis_depth_cloud()
+
+        self.logger.info("visualization workspace skeleton ready for name=%s", self.name)
         return self.summary()
+
+    def _run_vis_depth_cloud(self) -> dict:
+        frame = load_rgbd_frame(
+            dataset_root=self.cfg.dataset_root,
+            scene_id=self.cfg.scene_id,
+            frame_id=self.cfg.frame_id,
+            camera=self.cfg.camera,
+        )
+        points, valid_mask = depth_to_cloud(
+            depth=frame.depth,
+            camK=frame.camK,
+            depth_scale=frame.factor_depth,
+            organized=True,
+        )
+
+        artifacts: dict[str, str | int | bool] = {}
+        if bool(self.cfg.get("show_rgb", True)) or bool(self.cfg.get("show_depth", True)):
+            artifacts.update(
+                save_rgb_depth_artifacts(
+                    output_dir=self.output_dir,
+                    scene_id=frame.scene_id,
+                    frame_id=frame.frame_id,
+                    rgb=frame.rgb,
+                    depth=frame.depth,
+                    valid_mask=valid_mask,
+                    depth_scale=frame.factor_depth,
+                    show_rgb=bool(self.cfg.get("show_rgb", True)),
+                    show_depth=bool(self.cfg.get("show_depth", True)),
+                )
+            )
+
+        if bool(self.cfg.get("show_cloud", True)):
+            artifacts.update(
+                save_and_show_scene_cloud(
+                    output_dir=self.output_dir,
+                    scene_id=frame.scene_id,
+                    frame_id=frame.frame_id,
+                    points=points,
+                    rgb=frame.rgb,
+                    valid_mask=valid_mask,
+                    open_window=bool(self.cfg.get("open_window", True)),
+                    point_size=float(self.cfg.get("point_size", 2.0)),
+                )
+            )
+
+        valid_depth = frame.depth[valid_mask].astype("float32") / float(frame.factor_depth)
+        self.logger.info(
+            "loaded %s/%s valid_points=%d depth_range_m=(%.4f, %.4f)",
+            frame.scene_id,
+            frame.frame_id,
+            int(valid_mask.sum()),
+            float(valid_depth.min()) if valid_depth.size else 0.0,
+            float(valid_depth.max()) if valid_depth.size else 0.0,
+        )
+
+        summary = self.summary()
+        summary.update(
+            {
+                "scene_id": frame.scene_id,
+                "frame_id": frame.frame_id,
+                "camera": frame.camera,
+                "image_shape": list(frame.depth.shape),
+                "point_cloud_shape": list(points.shape),
+                "valid_point_count": int(valid_mask.sum()),
+                "artifacts": artifacts,
+            }
+        )
+        return summary

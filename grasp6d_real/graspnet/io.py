@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
+import cv2
 import numpy as np
 from scipy.io import loadmat
 
@@ -38,6 +39,20 @@ class FrameRecord:
     @classmethod
     def from_json(cls, line: str) -> "FrameRecord":
         return cls(**json.loads(line))
+
+
+@dataclass
+class RGBDFrame:
+    scene_id: str
+    frame_id: str
+    camera: str
+    rgb: np.ndarray
+    depth: np.ndarray
+    label: np.ndarray
+    camK: np.ndarray
+    factor_depth: float
+    object_ids: list[int]
+    num_objects: int
 
 
 def load_jsonl(path: str | Path) -> list[dict[str, Any]]:
@@ -83,3 +98,63 @@ def load_frame_meta(meta_path: str | Path) -> dict[str, Any]:
         "num_objects": len(cls_indexes),
         "factor_depth": factor_depth,
     }
+
+
+def normalize_scene_id(scene_id: str | int) -> str:
+    if isinstance(scene_id, str) and scene_id.startswith("scene_"):
+        return scene_id
+    return f"scene_{int(scene_id):04d}"
+
+
+def normalize_frame_id(frame_id: str | int) -> str:
+    if isinstance(frame_id, str) and frame_id.isdigit() and len(frame_id) == 4:
+        return frame_id
+    return f"{int(frame_id):04d}"
+
+
+def load_rgbd_frame(
+    dataset_root: str | Path,
+    scene_id: str | int,
+    frame_id: str | int,
+    camera: str,
+) -> RGBDFrame:
+    root = resolve_path(dataset_root)
+    assert root is not None
+
+    scene_name = normalize_scene_id(scene_id)
+    frame_name = normalize_frame_id(frame_id)
+    camera_dir = root / "scenes" / scene_name / camera
+
+    rgb_path = camera_dir / "rgb" / f"{frame_name}.png"
+    depth_path = camera_dir / "depth" / f"{frame_name}.png"
+    label_path = camera_dir / "label" / f"{frame_name}.png"
+    meta_path = camera_dir / "meta" / f"{frame_name}.mat"
+    camK_path = camera_dir / "camK.npy"
+
+    missing_paths = [path for path in (rgb_path, depth_path, label_path, meta_path, camK_path) if not path.exists()]
+    if missing_paths:
+        missing = ", ".join(str(path.relative_to(root)) for path in missing_paths)
+        raise FileNotFoundError(f"missing frame assets for {scene_name}/{camera}/{frame_name}: {missing}")
+
+    rgb_bgr = cv2.imread(str(rgb_path), cv2.IMREAD_COLOR)
+    depth = cv2.imread(str(depth_path), cv2.IMREAD_UNCHANGED)
+    label = cv2.imread(str(label_path), cv2.IMREAD_UNCHANGED)
+    if rgb_bgr is None or depth is None or label is None:
+        raise RuntimeError(f"failed to read RGB-D assets for {scene_name}/{camera}/{frame_name}")
+
+    meta = load_frame_meta(meta_path)
+    camK = np.load(camK_path).astype(np.float32)
+    rgb = cv2.cvtColor(rgb_bgr, cv2.COLOR_BGR2RGB)
+
+    return RGBDFrame(
+        scene_id=scene_name,
+        frame_id=frame_name,
+        camera=camera,
+        rgb=rgb,
+        depth=depth,
+        label=label,
+        camK=camK,
+        factor_depth=meta["factor_depth"],
+        object_ids=meta["object_ids"],
+        num_objects=meta["num_objects"],
+    )

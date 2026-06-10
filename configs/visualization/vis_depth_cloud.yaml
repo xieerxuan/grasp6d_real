@@ -2,7 +2,7 @@
 name: vis_depth_cloud
 workspace:
   _target_: grasp6d_real.workspace.visualize_workspace.VisualizeWorkspace
-  output_dir: output/${name}
+  output_dir: outputs/${name}
   seed: 42
   device: cpu
 dataset_root: data/graspnet_raw
@@ -12,6 +12,8 @@ frame_id: "0000"
 show_rgb: true
 show_depth: true
 show_cloud: true
+open_window: true
+point_size: 2.0
 
 hydra:
   run:

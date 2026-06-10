@@ -1,0 +1,6 @@
+[2026-06-10 16:34:03,531][VisualizeWorkspace][INFO] - workspace=VisualizeWorkspace mode=visualize output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/vis_depth_cloud
+[2026-06-10 16:34:03,531][VisualizeWorkspace][INFO] - visualization workspace skeleton ready
+[2026-06-10 16:34:03,531][VisualizeWorkspace][INFO] - completed mode=visualize
+[2026-06-10 16:45:22,167][VisualizeWorkspace][INFO] - workspace=VisualizeWorkspace mode=visualize output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/vis_depth_cloud_t06t07
+[2026-06-10 16:45:23,111][VisualizeWorkspace][INFO] - loaded scene_0000/0000 valid_points=892215 depth_range_m=(0.2070, 0.7960)
+[2026-06-10 16:45:23,112][VisualizeWorkspace][INFO] - completed mode=visualize

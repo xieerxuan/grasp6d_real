@@ -41,7 +41,7 @@ policy: CVAE6DGraspPolicy
 ```text
 grasp6d_real/
   data/
-  output/	
+  outputs/	
   configs/
     dataset/
       graspnet_realsense_object.yaml

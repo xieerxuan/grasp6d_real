@@ -1,0 +1,3 @@
+[2026-06-10 16:34:03,555][EvalGraspNetWorkspace][INFO] - workspace=EvalGraspNetWorkspace mode=eval output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/eval_graspnet_rs
+[2026-06-10 16:34:03,555][EvalGraspNetWorkspace][INFO] - eval workspace skeleton ready
+[2026-06-10 16:34:03,555][EvalGraspNetWorkspace][INFO] - completed mode=eval

@@ -1,3 +1,9 @@
 [2026-06-10 16:23:37,752][TrainCVAESamplerWorkspace][INFO] - workspace=TrainCVAESamplerWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/output/train_cvae_sampler_rs
 [2026-06-10 16:23:37,752][TrainCVAESamplerWorkspace][INFO] - train workspace skeleton ready
 [2026-06-10 16:23:37,753][TrainCVAESamplerWorkspace][INFO] - completed mode=train
+[2026-06-10 16:33:41,766][TrainCVAESamplerWorkspace][INFO] - workspace=TrainCVAESamplerWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_sampler_rs
+[2026-06-10 16:33:41,766][TrainCVAESamplerWorkspace][INFO] - train workspace skeleton ready
+[2026-06-10 16:33:41,766][TrainCVAESamplerWorkspace][INFO] - completed mode=train
+[2026-06-10 16:34:03,494][TrainCVAESamplerWorkspace][INFO] - workspace=TrainCVAESamplerWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_sampler_rs
+[2026-06-10 16:34:03,494][TrainCVAESamplerWorkspace][INFO] - train workspace skeleton ready
+[2026-06-10 16:34:03,495][TrainCVAESamplerWorkspace][INFO] - completed mode=train
