@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from grasp6d_real.graspnet.depth_to_cloud import depth_to_cloud
 from grasp6d_real.graspnet.io import load_rgbd_frame
+from grasp6d_real.visualization.debug_panels import MultiPanelGraspVisualizer
 from grasp6d_real.visualization.open3d_vis import save_and_show_scene_cloud, save_rgb_depth_artifacts
 from grasp6d_real.workspace.base_workspace import BaseWorkspace
 
@@ -12,6 +13,8 @@ class VisualizeWorkspace(BaseWorkspace):
     def _run(self) -> dict:
         if self.name == "vis_depth_cloud":
             return self._run_vis_depth_cloud()
+        if self.name in {"vis_object_crop", "vis_gt_grasp", "vis_debug_panels"}:
+            return self._run_vis_debug_panels()
 
         self.logger.info("visualization workspace skeleton ready for name=%s", self.name)
         return self.summary()
@@ -80,6 +83,34 @@ class VisualizeWorkspace(BaseWorkspace):
                 "point_cloud_shape": list(points.shape),
                 "valid_point_count": int(valid_mask.sum()),
                 "artifacts": artifacts,
+            }
+        )
+        return summary
+
+    def _run_vis_debug_panels(self) -> dict:
+        visualizer = MultiPanelGraspVisualizer(
+            dataset_root=self.cfg.dataset_root,
+            camera=self.cfg.camera,
+            scene_id=self.cfg.scene_id,
+            frame_id=self.cfg.frame_id,
+            object_id=self.cfg.get("object_id"),
+            output_dir=self.output_dir,
+            fric_coef_thresh=float(self.cfg.get("fric_coef_thresh", 0.4)),
+            point_size=float(self.cfg.get("point_size", 2.0)),
+            max_grasps_to_show=int(self.cfg.get("max_grasps_to_show", 10)),
+            scene_width=int(self.cfg.get("window_width", 1680)),
+            scene_height=int(self.cfg.get("window_height", 980)),
+        )
+        visualizer.run()
+
+        summary = self.summary()
+        summary.update(
+            {
+                "scene_id": str(self.cfg.scene_id),
+                "frame_id": str(self.cfg.frame_id),
+                "camera": str(self.cfg.camera),
+                "object_id": int(self.cfg.get("object_id", 0)),
+                "output_dir": str(self.output_dir),
             }
         )
         return summary

@@ -9,7 +9,12 @@ dataset_root: data/graspnet_raw
 camera: realsense
 scene_id: scene_0000
 frame_id: "0000"
-object_id: 1
+object_id: 15
+fric_coef_thresh: 0.4
+point_size: 2.0
+max_grasps_to_show: 20
+window_width: 1680
+window_height: 980
 
 hydra:
   run:

@@ -28,7 +28,7 @@ policy: CVAE6DGraspPolicy
 → evaluator
 → refinement
 → GraspNetAPI dump
-→ GraspNet official evaluation
+→ GraspNetAPI local evaluation
 → 全阶段可视化
 ```
 
@@ -164,7 +164,7 @@ Phase 3: depth → point cloud
 Phase 4: object crop + local frame
 Phase 5: grasp label adapter
 Phase 6: outlier removal + point sampling
-Phase 7: dataset cache
+Phase 7: preprocess training dataset
 Phase 8: dataset/dataloader
 Phase 9: CVAE sampler
 Phase 10: evaluator
@@ -286,24 +286,23 @@ python -m grasp6d_real.scripts.train \
 
 ### 2.1 前置数据
 
-至少需要：
-
-```text
+```textttt
 data/
-  scenes/
-    scene_xxxx/
-      realsense/
-        rgb/
-        depth/
-        label/
-        meta/
-        camK.npy
-        camera_poses.npy
-        cam0_wrt_table.npy
+  graspnet_raw/
+    scenes/
+      scene_xxxx/
+        realsense/
+          rgb/
+          depth/
+          label/
+          meta/
+          camK.npy
+          camera_poses.npy
+          cam0_wrt_table.npy
 
-  grasp_label/
-  collision_label/
-  models/               # 可视化与部分工具需要
+    grasp_label/
+    collision_label/
+    models/               # 可视化与部分工具需要
 ```
 
 GraspNet-1Billion 官方介绍中包含 Realsense D435 数据、RGB-D 图像和每张图的 6D object pose / dense grasp labels。([GraspNet](https://graspnet.net/?utm_source=chatgpt.com))
@@ -311,6 +310,16 @@ GraspNet-1Billion 官方介绍中包含 Realsense D435 数据、RGB-D 图像和�
 ## 2.2 实现 `index_builder.py`
 
 目标：不要在 dataset 里动态扫描文件；先构建一个稳定 index。
+
+当前项目的数据划分直接基于本地已有的 30 个 scene 做自定义 scene-level split：
+
+```text
+train: scene_0000 - scene_0019   (20 scenes)
+val:   scene_0020 - scene_0024   (5 scenes)
+test:  scene_0025 - scene_0029   (5 scenes)
+```
+
+这里的 `test` 仅指本地 holdout test，用于开发期本地评估；不是 GraspNet 官方 benchmark split。
 
 ```python
 @dataclass
@@ -346,6 +355,8 @@ data/index/graspnet_realsense_frames.jsonl
   "split": "train"
 }
 ```
+
+其中 `split` 由 `scene_id` 决定，而不是沿用 GraspNet 官方 train/test 语义。
 
 命令：
 
@@ -447,8 +458,8 @@ obj_mask = label == object_label
 ```python
 @dataclass
 class ObjectCrop:
-    scene_id: int
-    ann_id: int
+    scene_id: str
+    frame_id: str
     camera: str
     object_id: int
     points_cam: np.ndarray       # [N, 3]
@@ -459,6 +470,8 @@ class ObjectCrop:
     T_cam_to_local: np.ndarray   # [4, 4]
     points_local: np.ndarray     # [N, 3]
 ```
+
+其中 `ann_id = int(frame_id)`，便于和 GraspNet API 的 `annId` 参数对接。
 
 ### 4.2 local frame 定义
 
@@ -503,7 +516,7 @@ GraspNetAPI 的 `GraspGroup` 使用数组格式保存 6D grasp：`score, width, 
 ```python
 from graspnetAPI import GraspNet
 
-g = GraspNet(root=graspnet_root, camera="realsense", split="train")
+g = GraspNet(root=graspnet_root, camera="realsense", split="custom", sceneIds=available_scene_ids)
 gg = g.loadGrasp(
     sceneId=scene_id,
     annId=ann_id,
@@ -526,6 +539,8 @@ def load_scene_grasps(
     ...
 ```
 
+当前本地子集只有 `scene_0000` 到 `scene_0029`，因此适配层应使用 `split="custom"` 并根据 `scenes/` 目录自动收集可用 `sceneIds`，避免 `split="train"` 触发对缺失场景的扫描。
+
 ### 5.2 按 object 过滤
 
 ```python
@@ -534,6 +549,12 @@ def filter_grasps_by_object(
     object_id: int,
 ) -> GraspGroup:
     ...
+```
+
+注意 `loadGrasp` 生成的 `object_id` 来自场景 XML / `object_id_list.txt`，在当前子集里是 0-based；而 `label/*.png` 与 `meta["cls_indexes"]` 使用 1-based object id。因此进入训练数据流前需要做一次：
+
+```text
+object_id_dataset = object_id_api + 1
 ```
 
 如果发现 `mask id` 和 `grasp object_id` 不一致，先不要硬猜，写可视化验证：
@@ -632,17 +653,17 @@ dataset:
       std_ratio: 2.0
 
     sampling:
-      num_points: 2048
+      num_points: 1024
       method: random_then_fps
       repeat_if_less: true
 ```
 
-建议先实现随机采样，再实现 FPS。因为 FPS 不是最关键瓶颈，先跑通更重要。
+`num_points=1024` 即可，和后续模型输入保持一致。建议先实现随机采样，再实现 FPS。因为 FPS 不是最关键瓶颈，先跑通更重要。
 
 输出：
 
 ```python
-points_local: [2048, 3]
+points_local: [1024, 3]
 valid_point_count: int
 ```
 
@@ -657,37 +678,36 @@ valid_point_count: int
 
 ------
 
-## Phase 7：dataset cache
+## Phase 7：预处理训练数据落盘
 
-不要训练时每次从 png + API 动态生成。建议先预处理成 cache。
+把训练所需字段预处理后落盘到 `data/graspnet_pointcloud/`，后续训练从这里读取。
 
 实现：
 
 ```text
-grasp6d_real/graspnet/cache_writer.py
+grasp6d_real/graspnet/dataset_writer.py
 ```
 
-第一版可用 `.npz` shard，后面再换 zarr/hdf5。
+第一版可用 `.npz` shard，重点是训练时直接读取这些预处理好的样本，不再回退到原始 png 和 GraspNetAPI。
 
 目录：
 
 ```text
-data/cache/
-  graspnet_realsense_object_cvae_v1/
-    meta.json
-    index.jsonl
-    shards/
-      shard_000000.npz
-      shard_000001.npz
+data/graspnet_pointcloud/
+  meta.json
+  index.jsonl
+  shards/
+    shard_000000.npz
+    shard_000001.npz
 ```
 
-每个 sample 保存：
+`index.jsonl` 负责把训练 sample 映射到 shard 和 sample offset。每个 sample 至少保存：
 
 ```python
 {
-  "points_local": float32 [2048, 3],
-  "points_cam": float32 [2048, 3],       # optional debug
-  "colors": uint8 [2048, 3],             # optional
+  "points_local": float32 [1024, 3],
+  "points_cam": float32 [1024, 3],       # optional debug
+  "colors": uint8 [1024, 3],             # optional
   "grasps_local": float32 [M, 9],
   "grasp_widths": float32 [M],
   "grasp_depths": float32 [M],
@@ -707,7 +727,7 @@ data/cache/
 ```bash
 python -m grasp6d_real.scripts.preprocess_graspnet \
   --config-name dataset/graspnet_realsense_object \
-  dataset.cache.name=graspnet_realsense_object_cvae_v1
+  dataset.processed_root=data/graspnet_pointcloud
 ```
 
 建议 `meta.json` 写入：
@@ -716,7 +736,7 @@ python -m grasp6d_real.scripts.preprocess_graspnet \
 {
   "camera": "realsense",
   "depth_scale": 1000.0,
-  "num_points": 2048,
+  "num_points": 1024,
   "local_frame": "centroid_identity",
   "grasp_repr": "translation_rot6d",
   "fric_coef_thresh": 0.4,
@@ -727,10 +747,11 @@ python -m grasp6d_real.scripts.preprocess_graspnet \
 验收标准：
 
 ```text
-1. 随机打开 100 个 cache sample 不报错
+1. 随机打开 100 个预处理 sample 不报错
 2. points_local shape 固定
 3. grasps_local 非空比例合理
-4. 可从 cache 直接可视化 object point cloud + GT grasp
+4. `cvae_sampler_dataset.py` / `evaluator_dataset.py` 可直接从 `data/graspnet_pointcloud/` 读取
+5. 可从预处理数据直接可视化 object point cloud + GT grasp
 ```
 
 ------
@@ -744,6 +765,8 @@ python -m grasp6d_real.scripts.preprocess_graspnet \
 ```text
 grasp6d_real/dataset/cvae_sampler_dataset.py
 ```
+
+数据源：只读取 `data/graspnet_pointcloud/index.jsonl` 与对应 shard，不再动态访问 `data/graspnet_raw/` 和 GraspNetAPI。
 
 单个训练样本返回：
 
@@ -776,6 +799,8 @@ grasp = random_choice(all_grasps)
 grasp6d_real/dataset/evaluator_dataset.py
 ```
 
+同样直接读取 `data/graspnet_pointcloud/` 中的预处理样本。
+
 返回：
 
 ```python
@@ -805,8 +830,8 @@ grasp6d_real/dataset/evaluator_dataset.py
 验收标准：
 
 ```text
-1. batch 里 points: [B, 2048, 3]
-2. sampler batch 里 grasp: [B, 11]
+1. batch 里 points: [B, 1024, 3]
+2. sampler batch 里 grasp: [B, 9]
 3. evaluator batch 正负样本比例正确
 4. 单 batch 可视化正负 grasp 有明显差异
 ```
@@ -1307,6 +1332,8 @@ outputs/cvae_rs_dump/
 
 ## Phase 15：GraspNetAPI dump 与 evaluation
 
+这里的目标是用 GraspNetAPI 做本地 scene-level 评估，而不是对接官方 benchmark。
+
 文件：
 
 ```text
@@ -1340,18 +1367,19 @@ python -m grasp6d_real.scripts.eval_graspnet \
 eval:
   root: /data/graspnet
   camera: realsense
-  split: test
+  split: custom
   dump_dir: outputs/cvae_rs_dump
   proc: 8
-  mode: seen
+  scene_ids: [25, 26, 27, 28, 29]
 ```
 
 提醒：
 
 ```text
-1. train1 内部评估只能作为 debug/validation
-2. 官方 AP 需要 test split
-3. 如果只对 train scenes dump，不要把结果称作 official test AP
+1. 本地训练/验证/测试按 scene 划分：20/5/5
+2. 本地评估只在 `scene_0025` 到 `scene_0029` 上进行
+3. 评估接口应支持 `eval_scene` / 自定义 `scene_ids` 批量评估
+4. 不把这组结果称作 official benchmark AP
 ```
 
 ------

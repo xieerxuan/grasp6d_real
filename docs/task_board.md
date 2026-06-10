@@ -21,10 +21,10 @@
 | Milestone | 目标 |
 | --- | --- |
 | M1 | 工程骨架、配置系统、数据索引、点云生成打通 |
-| M2 | object crop、grasp label adapter、cache、dataset 打通 |
+| M2 | object crop、grasp label adapter、预处理训练数据、dataset 打通 |
 | M3 | CVAE sampler 可训练并完成 overfit 验证 |
 | M4 | evaluator、refiner、policy、scene inference 打通 |
-| M5 | dump、官方评估、全流程可视化打通 |
+| M5 | dump、本地评估、全流程可视化打通 |
 
 ## 3. Board
 
@@ -37,14 +37,14 @@
 | T05 | DONE | 构建稳定 frame index | T04 | `grasp6d_real/graspnet/index_builder.py`、`data/index/graspnet_realsense_frames.jsonl` | dataset 不再动态扫描文件，index 可复用 |
 | T06 | DONE | 实现 depth 到 point cloud 转换 | T05 | `grasp6d_real/graspnet/depth_to_cloud.py` | 点云与 RGB 对齐，桌面连续，坐标不镜像、不倒置 |
 | T07 | DONE | 实现基础点云可视化 | T06 | `grasp6d_real/visualization/open3d_vis.py`、`vis_depth_cloud` 配置 | 可视化显示 RGB、Depth、Scene Cloud |
-| T08 | TODO | 实现 object-level crop 与 local frame | T06 | `grasp6d_real/graspnet/object_crop.py` | 单个 crop 只含一个物体，`points_local` 中心接近原点 |
-| T09 | TODO | 实现 GT grasp 加载与 object 过滤 | T08 | `grasp6d_real/graspnet/label_adapter.py` | 同一 object 的 GT grasp 可正确筛出并落在物体附近 |
-| T10 | TODO | 实现 grasp pose 的 local/camera frame 转换 | T09 | `LocalGraspLabel` 与变换逻辑 | local 转回 camera 后与 API 原始 grasp 重合 |
+| T08 | DONE | 实现 object-level crop 与 local frame | T06 | `grasp6d_real/graspnet/object_crop.py` | 单个 crop 只含一个物体，`points_local` 中心接近原点 |
+| T09 | DONE | 实现 GT grasp 加载与 object 过滤 | T08 | `grasp6d_real/graspnet/label_adapter.py` | 同一 object 的 GT grasp 可正确筛出并落在物体附近 |
+| T10 | DONE | 实现 grasp pose 的 local/camera frame 转换 | T09 | `LocalGraspLabel` 与变换逻辑 | local 转回 camera 后与 API 原始 grasp 重合 |
 | T11 | TODO | 实现点云清洗与固定点数采样 | T08 | `grasp6d_real/common/pointcloud.py` | 输出点数固定，不会将主体裁空 |
 | T12 | TODO | 建立单样本调试脚本 | T09, T11 | `debug_single_sample.py` | 可一键查看 crop、GT grasp、变换结果 |
-| T13 | TODO | 实现 cache writer | T10, T11, T12 | `grasp6d_real/graspnet/cache_writer.py`、`preprocess_graspnet.py` | 随机抽查 100 个 cache sample 不报错 |
-| T14 | TODO | 定义 cache metadata 与版本策略 | T13 | `meta.json`、`index.jsonl`、shard 规范 | 能明确追踪 camera、depth_scale、num_points、grasp_repr |
-| T15 | TODO | 实现 CVAE sampler dataset | T13 | `grasp6d_real/dataset/cvae_sampler_dataset.py` | 单 batch `points` 为 `[B, 2048, 3]`，`grasp` 为 `[B, 9]` |
+| T13 | TODO | 实现预处理训练数据写盘 | T10, T11, T12 | `grasp6d_real/graspnet/dataset_writer.py`、`preprocess_graspnet.py` | 随机抽查 100 个预处理 sample 不报错，数据落在 `data/graspnet_pointcloud/` |
+| T14 | TODO | 定义预处理数据 metadata 与版本策略 | T13 | `meta.json`、`index.jsonl`、shard 规范 | 能明确追踪 camera、depth_scale、num_points、grasp_repr |
+| T15 | TODO | 实现 CVAE sampler dataset | T13 | `grasp6d_real/dataset/cvae_sampler_dataset.py` | 单 batch `points` 为 `[B, 1024, 3]`，`grasp` 为 `[B, 9]` |
 | T16 | TODO | 实现 evaluator dataset 与负样本采样 | T13 | `grasp6d_real/dataset/evaluator_dataset.py` | 正负样本比例正确，负样本可视化合理 |
 | T17 | TODO | 实现数据增强、collate、基础 transforms | T15 | `collate.py`、`transforms.py` | dataloader 稳定，batch 组装无 shape 错误 |
 | T18 | TODO | 实现 `rotation_6d` 表示与变换工具 | T01 | `grasp6d_real/model/representation/rotation_6d.py` | `rot6d -> R` 数值稳定，无 NaN |
@@ -62,13 +62,13 @@
 | T30 | TODO | 实现 width/depth 最近邻继承策略 | T29 | pose 到 GT attribute 的后处理逻辑 | 输出 `GraspGroup` 时 `width/depth/height` 合法 |
 | T31 | TODO | 实现 scene-level inference workspace | T03, T29, T30 | `infer_cvae_workspace.py` | 可遍历 scene、逐物体预测并合并 grasp |
 | T32 | TODO | 实现 dump adapter | T31 | `dump_adapter.py` | 输出目录与 `scene_xxxx/camera/xxxx.npy` 规范一致 |
-| T33 | TODO | 实现官方评估封装 | T32 | `eval_adapter.py`、`eval_graspnet_workspace.py` | 可调用 `GraspNetEval` 完成评估 |
+| T33 | TODO | 实现本地评估封装 | T32 | `eval_adapter.py`、`eval_graspnet_workspace.py` | 可对 `scene_0025` 到 `scene_0029` 调用 `GraspNetEval` 完成本地评估 |
 | T34 | TODO | 实现 object crop 可视化 | T08 | `vis_object_crop` 配置 | 可显示 full scene、crop、local frame axes |
 | T35 | TODO | 实现 GT grasp 可视化 | T09 | `vis_gt_grasp` 配置 | 可显示 object points 与 positive GT grasps |
 | T36 | TODO | 实现 prediction 可视化 | T29 | `vis_prediction` 配置 | 可对比 GT、sampled、top-K、refined grasps |
 | T37 | TODO | 为关键几何模块补单测 | T06, T08, T18, T20 | `test_depth_to_cloud.py`、`test_se3_transform.py`、`test_rotation_6d.py`、`test_grasp_format.py` | 几何与表示转换可重复验证 |
-| T38 | TODO | 为 dataset/cache 补单测 | T13, T15, T16 | `test_dataset_sample.py` | sample shape、字段、非空率稳定 |
-| T39 | TODO | 完成全流程冒烟测试 | T24, T27, T31, T33, T36, T37, T38 | 一套最小可复现流程 | 从 depth 到 dump 到 eval 全链路可跑通 |
+| T38 | TODO | 为预处理数据与 dataset 补单测 | T13, T15, T16 | `test_dataset_sample.py` | sample shape、字段、非空率稳定 |
+| T39 | TODO | 完成全流程冒烟测试 | T24, T27, T31, T33, T36, T37, T38 | 一套最小可复现流程 | 从 depth 到 dump 到本地 eval 全链路可跑通 |
 | T40 | TODO | 预留 diffusion 扩展接口 | T03, T20, T29 | algorithm / policy / workspace 扩展点 | 不改现有 CVAE 主流程即可新增新方法 |
 
 ## 4. 推荐推进顺序
@@ -79,11 +79,11 @@
 
 目标：确认 depth scale、camera frame、object id mapping、grasp pose transform 全部正确。
 
-### Sprint B：cache 与 dataset
+### Sprint B：预处理训练数据与 dataset
 
 - T13-T17
 
-目标：训练前数据准备完全静态化，训练时不再动态读 PNG 和 API。
+目标：训练前数据准备完全静态化，预处理结果直接写入 `data/graspnet_pointcloud/`，训练时只读这里，不再动态读 PNG 和 API。
 
 ### Sprint C：sampler
 
@@ -97,11 +97,11 @@
 
 目标：候选 grasp 可排序、可优化，并能补全 GraspNet 17D 输出。
 
-### Sprint E：inference、评估、可视化
+### Sprint E：inference、本地评估、可视化
 
 - T31-T40
 
-目标：完成 scene-level 推理、官方 dump/eval 和全链路验证。
+目标：完成 scene-level 推理、面向本地 5 个 test scenes 的 dump/eval 和全链路验证。
 
 ## 5. 当前建议的首批执行项
 
@@ -116,4 +116,4 @@
 7. T08 object crop
 8. T09 label adapter
 9. T12 单样本调试脚本
-10. T13 cache writer
+10. T13 预处理训练数据写盘
