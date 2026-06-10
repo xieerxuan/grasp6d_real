@@ -1,0 +1,37 @@
+dataset:
+  name: graspnet_realsense_scene
+  dataset_root: data/graspnet_raw
+  camera: realsense
+  split: train
+  index_path: data/index/graspnet_realsense_frames.jsonl
+  sample_level: scene
+algorithm:
+  name: cvae_6dof
+  grasp_repr:
+    rotation: rotation_6d
+    translation_dim: 3
+    width_dim: 1
+    depth_dim: 1
+    score_dim: 1
+  sampler:
+    latent_dim: 32
+    num_grasps_per_object: 64
+  evaluator:
+    hidden_dim: 256
+  refiner:
+    num_steps: 10
+model:
+  name: grasp_evaluator
+  hidden_dims:
+  - 256
+  - 256
+  - 128
+  dropout: 0.1
+name: eval_graspnet_rs
+workspace:
+  _target_: grasp6d_real.workspace.eval_graspnet_workspace.EvalGraspNetWorkspace
+  output_dir: output/eval_graspnet_rs
+  seed: 42
+  device: cpu
+evaluation:
+  dump_dir: output/infer_cvae_rs

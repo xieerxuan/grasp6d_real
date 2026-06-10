@@ -1,0 +1,3 @@
+name: grasp_refiner
+num_steps: 10
+step_size: 0.01

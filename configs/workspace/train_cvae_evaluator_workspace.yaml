@@ -1,0 +1,26 @@
+# @package _global_
+defaults:
+  - /dataset: graspnet_realsense_object
+  - /algorithm: cvae_6dof
+  - /model: grasp_evaluator
+  - _self_
+
+name: train_cvae_evaluator_rs
+
+workspace:
+  _target_: grasp6d_real.workspace.train_cvae_evaluator_workspace.TrainCVAEEvaluatorWorkspace
+  output_dir: output/${name}
+  seed: 42
+  device: cpu
+
+train:
+  batch_size: 32
+  num_workers: 4
+  max_epochs: 200
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+  job:
+    chdir: false

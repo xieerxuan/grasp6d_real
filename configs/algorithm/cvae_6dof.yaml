@@ -1,0 +1,18 @@
+name: cvae_6dof
+
+grasp_repr:
+  rotation: rotation_6d
+  translation_dim: 3
+  width_dim: 1
+  depth_dim: 1
+  score_dim: 1
+
+sampler:
+  latent_dim: 32
+  num_grasps_per_object: 64
+
+evaluator:
+  hidden_dim: 256
+
+refiner:
+  num_steps: 10

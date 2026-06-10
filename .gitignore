@@ -1,0 +1,7 @@
+/data/*
+!/data/index/
+!/data/index/*.jsonl
+/data/graspnet_raw/
+/outputs/
+__pycache__/
+.pytest_cache/

@@ -1,0 +1,13 @@
+name: vis_depth_cloud
+workspace:
+  _target_: grasp6d_real.workspace.visualize_workspace.VisualizeWorkspace
+  output_dir: output/vis_depth_cloud
+  seed: 42
+  device: cpu
+dataset_root: data/graspnet_raw
+camera: realsense
+scene_id: scene_0000
+frame_id: '0000'
+show_rgb: true
+show_depth: true
+show_cloud: true

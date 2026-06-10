@@ -1,0 +1,3 @@
+name: pointnet_encoder
+hidden_dims: [64, 128, 256]
+global_feature_dim: 512

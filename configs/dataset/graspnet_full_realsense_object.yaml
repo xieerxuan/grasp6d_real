@@ -1,0 +1,6 @@
+name: graspnet_full_realsense_object
+dataset_root: data/graspnet_raw
+camera: realsense
+split: all
+index_path: data/index/graspnet_realsense_frames.jsonl
+sample_level: object

@@ -1,0 +1,21 @@
+# @package _global_
+name: vis_depth_cloud
+workspace:
+  _target_: grasp6d_real.workspace.visualize_workspace.VisualizeWorkspace
+  output_dir: output/${name}
+  seed: 42
+  device: cpu
+dataset_root: data/graspnet_raw
+camera: realsense
+scene_id: scene_0000
+frame_id: "0000"
+show_rgb: true
+show_depth: true
+show_cloud: true
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+  job:
+    chdir: false
