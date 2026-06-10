@@ -40,9 +40,9 @@
 | T08 | DONE | 实现 object-level crop 与 local frame | T06 | `grasp6d_real/graspnet/object_crop.py` | 单个 crop 只含一个物体，`points_local` 中心接近原点 |
 | T09 | DONE | 实现 GT grasp 加载与 object 过滤 | T08 | `grasp6d_real/graspnet/label_adapter.py` | 同一 object 的 GT grasp 可正确筛出并落在物体附近 |
 | T10 | DONE | 实现 grasp pose 的 local/camera frame 转换 | T09 | `LocalGraspLabel` 与变换逻辑 | local 转回 camera 后与 API 原始 grasp 重合 |
-| T11 | TODO | 实现点云清洗与固定点数采样 | T08 | `grasp6d_real/common/pointcloud.py` | 输出点数固定，不会将主体裁空 |
-| T12 | TODO | 建立单样本调试脚本 | T09, T11 | `debug_single_sample.py` | 可一键查看 crop、GT grasp、变换结果 |
-| T13 | TODO | 实现预处理训练数据写盘 | T10, T11, T12 | `grasp6d_real/graspnet/dataset_writer.py`、`preprocess_graspnet.py` | 随机抽查 100 个预处理 sample 不报错，数据落在 `data/graspnet_pointcloud/` |
+| T11 | DONE | 实现点云清洗与固定点数采样 | T08 | `grasp6d_real/common/pointcloud.py` | 输出点数固定，不会将主体裁空 |
+| T12 | DONE | 建立单样本调试脚本 | T09, T11 | `debug_single_sample.py` | 可一键查看 crop、GT grasp、变换结果 |
+| T13 | DONE | 实现预处理训练数据写盘 | T10, T11, T12 | `grasp6d_real/graspnet/dataset_writer.py`、`preprocess_graspnet.py` | 随机抽查 100 个预处理 sample 不报错，数据落在 `data/graspnet_pointcloud/` |
 | T14 | TODO | 定义预处理数据 metadata 与版本策略 | T13 | `meta.json`、`index.jsonl`、shard 规范 | 能明确追踪 camera、depth_scale、num_points、grasp_repr |
 | T15 | TODO | 实现 CVAE sampler dataset | T13 | `grasp6d_real/dataset/cvae_sampler_dataset.py` | 单 batch `points` 为 `[B, 1024, 3]`，`grasp` 为 `[B, 9]` |
 | T16 | TODO | 实现 evaluator dataset 与负样本采样 | T13 | `grasp6d_real/dataset/evaluator_dataset.py` | 正负样本比例正确，负样本可视化合理 |
