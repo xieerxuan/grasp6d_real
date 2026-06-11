@@ -38,10 +38,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--outlier-std-ratio", type=float, default=2.0)
     parser.add_argument("--shard-size", type=int, default=256)
     parser.add_argument("--random-seed", type=int, default=0)
+    parser.add_argument("--num-workers", type=int, default=1)
+    parser.add_argument("--frames-per-task", type=int, default=16)
     parser.add_argument("--max-frames", type=int, default=None)
     parser.add_argument("--max-samples", type=int, default=None)
     parser.add_argument("--verify-samples", type=int, default=0)
-    parser.add_argument("--skip-existing", action="store_true")
+    parser.add_argument(
+        "--skip-existing",
+        action="store_true",
+        help="Skip samples already present under output-root. Existing outputs are also resumed automatically.",
+    )
     parser.add_argument("--no-points-cam", action="store_true")
     parser.add_argument("--no-colors", action="store_true")
     parser.add_argument("--dump-meta", action="store_true", help="Print written meta.json after preprocess.")
@@ -133,6 +139,8 @@ def main() -> None:
         outlier_std_ratio=args.outlier_std_ratio,
         shard_size=args.shard_size,
         random_seed=args.random_seed,
+        num_workers=args.num_workers,
+        frames_per_task=args.frames_per_task,
         include_points_cam=not args.no_points_cam,
         include_colors=not args.no_colors,
         skip_existing=bool(args.skip_existing),
@@ -151,6 +159,7 @@ def main() -> None:
         "meta_path": str(meta_path),
         "index_path": str(index_path),
         "num_records": int(len(records)),
+        "num_workers": int(args.num_workers),
         "output_root": str(Path(args.output_root)),
     }
     print(json.dumps(summary, ensure_ascii=True, indent=2, sort_keys=True))

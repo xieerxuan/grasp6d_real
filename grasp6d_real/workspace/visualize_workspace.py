@@ -4,6 +4,7 @@ from grasp6d_real.graspnet.depth_to_cloud import depth_to_cloud
 from grasp6d_real.graspnet.io import load_rgbd_frame
 from grasp6d_real.visualization.debug_panels import MultiPanelGraspVisualizer
 from grasp6d_real.visualization.open3d_vis import save_and_show_scene_cloud, save_rgb_depth_artifacts
+from grasp6d_real.visualization.processed_sample_vis import inspect_processed_sample
 from grasp6d_real.workspace.base_workspace import BaseWorkspace
 
 
@@ -15,6 +16,8 @@ class VisualizeWorkspace(BaseWorkspace):
             return self._run_vis_depth_cloud()
         if self.name in {"vis_object_crop", "vis_gt_grasp", "vis_debug_panels"}:
             return self._run_vis_debug_panels()
+        if self.name == "vis_processed_sample":
+            return self._run_vis_processed_sample()
 
         self.logger.info("visualization workspace skeleton ready for name=%s", self.name)
         return self.summary()
@@ -111,6 +114,36 @@ class VisualizeWorkspace(BaseWorkspace):
                 "camera": str(self.cfg.camera),
                 "object_id": int(self.cfg.get("object_id", 0)),
                 "output_dir": str(self.output_dir),
+            }
+        )
+        return summary
+
+    def _run_vis_processed_sample(self) -> dict:
+        result = inspect_processed_sample(
+            self.cfg.processed_root,
+            output_dir=self.output_dir,
+            sample_id=self.cfg.get("sample_id"),
+            sample_index=self.cfg.get("sample_index"),
+            scene_id=self.cfg.get("scene_id"),
+            frame_id=self.cfg.get("frame_id"),
+            object_id=self.cfg.get("object_id"),
+            open_window=bool(self.cfg.get("open_window", True)),
+            point_size=float(self.cfg.get("point_size", 2.0)),
+            max_grasps_to_show=(
+                None if self.cfg.get("max_grasps_to_show") is None else int(self.cfg.get("max_grasps_to_show"))
+            ),
+        )
+
+        summary = self.summary()
+        summary.update(
+            {
+                "processed_root": str(self.cfg.processed_root),
+                "sample_id": str(result["record"]["sample_id"]),
+                "scene_id": str(result["record"]["scene_id"]),
+                "frame_id": str(result["record"]["frame_id"]),
+                "object_id": int(result["record"]["object_id"]),
+                "artifacts": result["artifacts"],
+                "report_path": str(result["report_path"]),
             }
         )
         return summary

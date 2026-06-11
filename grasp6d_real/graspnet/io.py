@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Iterable
@@ -72,6 +73,19 @@ def write_jsonl(path: str | Path, rows: Iterable[dict[str, Any] | FrameRecord]) 
         for row in rows:
             payload = row.to_json() if isinstance(row, FrameRecord) else json.dumps(row, ensure_ascii=True, sort_keys=True)
             stream.write(payload + "\n")
+    return resolved
+
+
+def append_jsonl(path: str | Path, rows: Iterable[dict[str, Any] | FrameRecord]) -> Path:
+    resolved = resolve_path(path)
+    assert resolved is not None
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    with resolved.open("a", encoding="utf-8") as stream:
+        for row in rows:
+            payload = row.to_json() if isinstance(row, FrameRecord) else json.dumps(row, ensure_ascii=True, sort_keys=True)
+            stream.write(payload + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
     return resolved
 
 

@@ -18,3 +18,10 @@ def test_visualization_config_can_instantiate_workspace() -> None:
         cfg = compose(config_name="visualization/vis_depth_cloud")
     workspace = instantiate_workspace(cfg)
     assert workspace.__class__.__name__ == "VisualizeWorkspace"
+
+
+def test_processed_visualization_config_can_instantiate_workspace() -> None:
+    with initialize_config_dir(version_base=None, config_dir=str(config_root())):
+        cfg = compose(config_name="visualization/vis_processed_sample")
+    workspace = instantiate_workspace(cfg)
+    assert workspace.__class__.__name__ == "VisualizeWorkspace"

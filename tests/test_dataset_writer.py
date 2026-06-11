@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import asdict
 from dataclasses import replace
 from pathlib import Path
 
@@ -13,7 +14,9 @@ from grasp6d_real.graspnet.dataset_writer import (
     load_processed_meta,
     preprocess_graspnet_dataset,
 )
+from grasp6d_real.graspnet.io import write_jsonl
 from grasp6d_real.graspnet.io import load_rgbd_frame
+from grasp6d_real.visualization.processed_sample_vis import inspect_processed_sample, select_processed_sample_record
 
 
 def test_preprocess_graspnet_dataset_writes_readable_shards(tmp_path: Path) -> None:
@@ -56,3 +59,216 @@ def test_preprocess_graspnet_dataset_writes_readable_shards(tmp_path: Path) -> N
     assert np.asarray(sample["grasps_raw_17d"], dtype=np.float32).shape[1] == 17
     assert np.asarray(sample["T_local_to_cam"], dtype=np.float32).shape == (4, 4)
     assert np.asarray(sample["center_cam"], dtype=np.float32).shape == (3,)
+
+
+def test_preprocess_graspnet_dataset_parallel_writes_readable_shards(tmp_path: Path) -> None:
+    original = load_frame_records("data/index/graspnet_realsense_frames.jsonl")[0]
+    frame_records = [replace(original, object_ids=original.object_ids[:3], num_objects=min(3, original.num_objects))]
+
+    config = PreprocessConfig(
+        dataset_root="data/graspnet_raw",
+        index_path="data/index/graspnet_realsense_frames.jsonl",
+        output_root=str(tmp_path / "graspnet_pointcloud_parallel"),
+        shard_size=8,
+        random_seed=11,
+        num_workers=2,
+        frames_per_task=1,
+    )
+
+    meta_path, index_path, records = preprocess_graspnet_dataset(
+        config,
+        load_frame_fn=load_rgbd_frame,
+        frame_records=frame_records,
+    )
+
+    assert meta_path.exists()
+    assert index_path.exists()
+    assert len(records) > 0
+
+    meta = load_processed_meta(meta_path)
+    assert meta["num_workers"] == 2
+    assert meta["frames_per_task"] == 1
+
+    index_records = load_processed_index(index_path)
+    reader = ProcessedShardReader(config.output_root)
+    sample = reader.load_sample(index_records[-1])
+
+    assert np.asarray(sample["points_local"], dtype=np.float32).shape == (1024, 3)
+    assert np.asarray(sample["grasps_local"], dtype=np.float32).shape[1] == 9
+
+
+def test_preprocess_graspnet_dataset_resumes_from_existing_outputs(tmp_path: Path) -> None:
+    original = load_frame_records("data/index/graspnet_realsense_frames.jsonl")[0]
+    frame_records = [replace(original, object_ids=original.object_ids[:4], num_objects=min(4, original.num_objects))]
+
+    output_root = tmp_path / "graspnet_pointcloud_resume"
+    config = PreprocessConfig(
+        dataset_root="data/graspnet_raw",
+        index_path="data/index/graspnet_realsense_frames.jsonl",
+        output_root=str(output_root),
+        shard_size=2,
+        random_seed=13,
+    )
+
+    _, _, records = preprocess_graspnet_dataset(
+        config,
+        load_frame_fn=load_rgbd_frame,
+        frame_records=frame_records,
+    )
+    assert len(records) >= 2
+
+    first_pass_records = load_processed_index(output_root / "index.jsonl")
+    keep_records = first_pass_records[:2]
+    keep_shard_ids = {record.shard_id for record in keep_records}
+    keep_sample_ids = {record.sample_id for record in keep_records}
+
+    write_jsonl(output_root / "index.jsonl", [asdict(record) for record in keep_records])
+    for shard_path in (output_root / "shards").glob("shard_*.npz"):
+        shard_id = int(shard_path.stem.rsplit("_", 1)[-1])
+        if shard_id not in keep_shard_ids:
+            shard_path.unlink()
+
+    _, _, resumed_records = preprocess_graspnet_dataset(
+        config,
+        load_frame_fn=load_rgbd_frame,
+        frame_records=frame_records,
+    )
+
+    resumed_index = load_processed_index(output_root / "index.jsonl")
+    resumed_sample_ids = {record.sample_id for record in resumed_index}
+    assert keep_sample_ids.issubset(resumed_sample_ids)
+    assert len(resumed_records) == len(resumed_index)
+    assert len(resumed_index) >= len(first_pass_records)
+
+
+def test_preprocess_graspnet_dataset_recovers_index_from_shards(tmp_path: Path) -> None:
+    original = load_frame_records("data/index/graspnet_realsense_frames.jsonl")[0]
+    frame_records = [replace(original, object_ids=original.object_ids[:3], num_objects=min(3, original.num_objects))]
+
+    output_root = tmp_path / "graspnet_pointcloud_recover"
+    config = PreprocessConfig(
+        dataset_root="data/graspnet_raw",
+        index_path="data/index/graspnet_realsense_frames.jsonl",
+        output_root=str(output_root),
+        shard_size=2,
+        random_seed=17,
+    )
+
+    _, _, records = preprocess_graspnet_dataset(
+        config,
+        load_frame_fn=load_rgbd_frame,
+        frame_records=frame_records,
+    )
+    assert len(records) > 0
+
+    (output_root / "index.jsonl").unlink()
+
+    _, _, recovered_records = preprocess_graspnet_dataset(
+        config,
+        load_frame_fn=load_rgbd_frame,
+        frame_records=frame_records,
+    )
+
+    recovered_index = load_processed_index(output_root / "index.jsonl")
+    assert len(recovered_records) == len(recovered_index)
+    assert {record.sample_id for record in recovered_index} == {record.sample_id for record in records}
+
+
+def test_select_processed_sample_record_filters_by_scene_frame_object(tmp_path: Path) -> None:
+    original = load_frame_records("data/index/graspnet_realsense_frames.jsonl")[0]
+    frame_records = [replace(original, object_ids=original.object_ids[:3], num_objects=min(3, original.num_objects))]
+
+    output_root = tmp_path / "graspnet_pointcloud_select"
+    config = PreprocessConfig(
+        dataset_root="data/graspnet_raw",
+        index_path="data/index/graspnet_realsense_frames.jsonl",
+        output_root=str(output_root),
+        shard_size=8,
+        random_seed=19,
+    )
+
+    _, _, records = preprocess_graspnet_dataset(
+        config,
+        load_frame_fn=load_rgbd_frame,
+        frame_records=frame_records,
+    )
+    assert records
+
+    target = records[0]
+    selected = select_processed_sample_record(
+        output_root,
+        scene_id=target.scene_id,
+        frame_id=target.frame_id,
+        object_id=target.object_id,
+    )
+
+    assert selected.sample_id == target.sample_id
+
+
+def test_inspect_processed_sample_writes_report_and_cloud_without_window(tmp_path: Path) -> None:
+    original = load_frame_records("data/index/graspnet_realsense_frames.jsonl")[0]
+    frame_records = [replace(original, object_ids=original.object_ids[:2], num_objects=min(2, original.num_objects))]
+
+    output_root = tmp_path / "graspnet_pointcloud_vis"
+    config = PreprocessConfig(
+        dataset_root="data/graspnet_raw",
+        index_path="data/index/graspnet_realsense_frames.jsonl",
+        output_root=str(output_root),
+        shard_size=8,
+        random_seed=23,
+    )
+
+    _, _, records = preprocess_graspnet_dataset(
+        config,
+        load_frame_fn=load_rgbd_frame,
+        frame_records=frame_records,
+    )
+    assert records
+
+    vis_output_dir = tmp_path / "vis_processed_sample"
+    result = inspect_processed_sample(
+        output_root,
+        output_dir=vis_output_dir,
+        sample_id=records[0].sample_id,
+        open_window=False,
+        point_size=2.0,
+        max_grasps_to_show=10,
+    )
+
+    assert Path(result["report_path"]).exists()
+    assert Path(result["artifacts"]["cloud_path"]).exists()
+    assert result["record"]["sample_id"] == records[0].sample_id
+    assert result["report"]["sample"]["num_points"] == 1024
+    assert result["artifacts"]["window_opened"] is False
+
+
+def test_inspect_processed_sample_works_without_meta_json(tmp_path: Path) -> None:
+    original = load_frame_records("data/index/graspnet_realsense_frames.jsonl")[0]
+    frame_records = [replace(original, object_ids=original.object_ids[:1], num_objects=min(1, original.num_objects))]
+
+    output_root = tmp_path / "graspnet_pointcloud_no_meta"
+    config = PreprocessConfig(
+        dataset_root="data/graspnet_raw",
+        index_path="data/index/graspnet_realsense_frames.jsonl",
+        output_root=str(output_root),
+        shard_size=8,
+        random_seed=29,
+    )
+
+    meta_path, _, records = preprocess_graspnet_dataset(
+        config,
+        load_frame_fn=load_rgbd_frame,
+        frame_records=frame_records,
+    )
+    assert records
+    meta_path.unlink()
+
+    result = inspect_processed_sample(
+        output_root,
+        output_dir=tmp_path / "vis_processed_sample_no_meta",
+        sample_id=records[0].sample_id,
+        open_window=False,
+    )
+
+    assert result["report"]["meta"]["metadata_complete"] is False
+    assert Path(result["report_path"]).exists()

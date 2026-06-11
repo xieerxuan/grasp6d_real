@@ -119,6 +119,13 @@ def _scene_collision_labels(dataset_root: str, camera: str, scene_id: int):
     return api.loadCollisionLabels(sceneIds=[scene_id])
 
 
+def clear_graspnet_caches() -> None:
+    _scene_collision_labels.cache_clear()
+    _scene_grasp_labels.cache_clear()
+    _scene_grasp_api_object_ids.cache_clear()
+    _get_graspnet_api.cache_clear()
+
+
 def _with_dataset_object_ids(grasp_group: GraspGroup) -> GraspGroup:
     grasp_array = np.asarray(grasp_group.grasp_group_array, dtype=np.float32).copy()
     if grasp_array.size == 0:

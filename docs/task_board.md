@@ -43,7 +43,7 @@
 | T11 | DONE | 实现点云清洗与固定点数采样 | T08 | `grasp6d_real/common/pointcloud.py` | 输出点数固定，不会将主体裁空 |
 | T12 | DONE | 建立单样本调试脚本 | T09, T11 | `debug_single_sample.py` | 可一键查看 crop、GT grasp、变换结果 |
 | T13 | DONE | 实现预处理训练数据写盘 | T10, T11, T12 | `grasp6d_real/graspnet/dataset_writer.py`、`preprocess_graspnet.py` | 随机抽查 100 个预处理 sample 不报错，数据落在 `data/graspnet_pointcloud/` |
-| T14 | TODO | 定义预处理数据 metadata 与版本策略 | T13 | `meta.json`、`index.jsonl`、shard 规范 | 能明确追踪 camera、depth_scale、num_points、grasp_repr |
+| T14 | TODO | 基于现有预处理产物收口 metadata、索引与版本说明 | T13 | 当前 `data/graspnet_pointcloud/` 的 `meta.json`、`index.jsonl`、shard 约定与兼容说明 | 能基于现有产物明确追踪 camera、depth_scale、num_points、grasp_repr |
 | T15 | TODO | 实现 CVAE sampler dataset | T13 | `grasp6d_real/dataset/cvae_sampler_dataset.py` | 单 batch `points` 为 `[B, 1024, 3]`，`grasp` 为 `[B, 9]` |
 | T16 | TODO | 实现 evaluator dataset 与负样本采样 | T13 | `grasp6d_real/dataset/evaluator_dataset.py` | 正负样本比例正确，负样本可视化合理 |
 | T17 | TODO | 实现数据增强、collate、基础 transforms | T15 | `collate.py`、`transforms.py` | dataloader 稳定，batch 组装无 shape 错误 |
@@ -62,13 +62,14 @@
 | T30 | TODO | 实现 width/depth 最近邻继承策略 | T29 | pose 到 GT attribute 的后处理逻辑 | 输出 `GraspGroup` 时 `width/depth/height` 合法 |
 | T31 | TODO | 实现 scene-level inference workspace | T03, T29, T30 | `infer_cvae_workspace.py` | 可遍历 scene、逐物体预测并合并 grasp |
 | T32 | TODO | 实现 dump adapter | T31 | `dump_adapter.py` | 输出目录与 `scene_xxxx/camera/xxxx.npy` 规范一致 |
-| T33 | TODO | 实现本地评估封装 | T32 | `eval_adapter.py`、`eval_graspnet_workspace.py` | 可对 `scene_0025` 到 `scene_0029` 调用 `GraspNetEval` 完成本地评估 |
+| T33 | TODO | 实现本地评估封装 | T32 | `eval_adapter.py`、`eval_graspnet_workspace.py` | 可对 `scene_0025` 到 `scene_0029` 调用 `GraspNetEval` 完成本地评估，并输出 scene-level 汇总指标 |
+| T33A | TODO | 导出逐 grasp 碰撞与有效接触诊断 | T33 | `eval_adapter.py` 逐样本诊断输出、统计汇总 | 对每个测试样本中每个预测 grasp 保留 `score`、`collision`、`valid_contact`，并汇总 `collision grasp ratio`、`non-empty closing region ratio`、`collision-free and valid-contact ratio` |
 | T34 | TODO | 实现 object crop 可视化 | T08 | `vis_object_crop` 配置 | 可显示 full scene、crop、local frame axes |
 | T35 | TODO | 实现 GT grasp 可视化 | T09 | `vis_gt_grasp` 配置 | 可显示 object points 与 positive GT grasps |
 | T36 | TODO | 实现 prediction 可视化 | T29 | `vis_prediction` 配置 | 可对比 GT、sampled、top-K、refined grasps |
 | T37 | TODO | 为关键几何模块补单测 | T06, T08, T18, T20 | `test_depth_to_cloud.py`、`test_se3_transform.py`、`test_rotation_6d.py`、`test_grasp_format.py` | 几何与表示转换可重复验证 |
 | T38 | TODO | 为预处理数据与 dataset 补单测 | T13, T15, T16 | `test_dataset_sample.py` | sample shape、字段、非空率稳定 |
-| T39 | TODO | 完成全流程冒烟测试 | T24, T27, T31, T33, T36, T37, T38 | 一套最小可复现流程 | 从 depth 到 dump 到本地 eval 全链路可跑通 |
+| T39 | TODO | 完成全流程冒烟测试 | T24, T27, T31, T33, T33A, T36, T37, T38 | 一套最小可复现流程 | 从 depth 到 dump 到本地 eval 全链路可跑通，并能检查逐 grasp 的 `collision` 与 `valid_contact` 输出 |
 | T40 | TODO | 预留 diffusion 扩展接口 | T03, T20, T29 | algorithm / policy / workspace 扩展点 | 不改现有 CVAE 主流程即可新增新方法 |
 
 ## 4. 推荐推进顺序
@@ -99,9 +100,9 @@
 
 ### Sprint E：inference、本地评估、可视化
 
-- T31-T40
+- T31-T40, T33A
 
-目标：完成 scene-level 推理、面向本地 5 个 test scenes 的 dump/eval 和全链路验证。
+目标：完成 scene-level 推理、面向本地 5 个 test scenes 的 dump/eval、逐 grasp 碰撞/有效接触诊断，以及全链路验证。
 
 ## 5. 当前建议的首批执行项
 

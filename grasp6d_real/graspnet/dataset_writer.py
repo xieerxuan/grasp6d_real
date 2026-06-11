@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import os
 import json
-from dataclasses import asdict, dataclass
+import multiprocessing as mp
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -11,8 +15,9 @@ from grasp6d_real.common.config import resolve_path
 from grasp6d_real.common.logger import get_logger
 from grasp6d_real.common.pointcloud import clean_and_sample_points
 from grasp6d_real.graspnet.depth_to_cloud import depth_to_cloud
-from grasp6d_real.graspnet.io import FrameRecord, load_jsonl, write_jsonl
+from grasp6d_real.graspnet.io import FrameRecord, append_jsonl, load_jsonl, write_jsonl
 from grasp6d_real.graspnet.label_adapter import (
+    clear_graspnet_caches,
     filter_grasps_by_object,
     grasp_group_to_local_grasp_labels,
     load_frame_grasp_labels,
@@ -45,6 +50,8 @@ class PreprocessConfig:
     grasp_repr: str = "translation_rotation_6d"
     local_frame: str = "centroid_identity"
     skip_existing: bool = False
+    num_workers: int = 1
+    frames_per_task: int = 16
 
 
 @dataclass(frozen=True)
@@ -140,6 +147,46 @@ def load_frame_records(index_path: str | Path) -> list[FrameRecord]:
 
 def _sample_id(scene_id: str, frame_id: str, object_id: int) -> str:
     return f"{scene_id}_{frame_id}_object_{int(object_id):03d}"
+
+
+def _seed_for_sample(
+    *,
+    base_seed: int,
+    scene_index: int,
+    frame_index: int,
+    object_id: int,
+) -> int:
+    mask = (1 << 64) - 1
+    seed = int(base_seed) & mask
+    seed ^= ((scene_index + 1) * 0x9E3779B185EBCA87) & mask
+    seed ^= ((frame_index + 1) * 0xC2B2AE3D27D4EB4F) & mask
+    seed ^= ((object_id + 1) * 0x165667B19E3779F9) & mask
+    return seed & ((1 << 63) - 1)
+
+
+def _iter_frame_record_chunks(frame_records: list[FrameRecord], frames_per_task: int) -> list[list[FrameRecord]]:
+    chunk_size = max(int(frames_per_task), 1)
+    return [frame_records[index : index + chunk_size] for index in range(0, len(frame_records), chunk_size)]
+
+
+def _filter_existing_records(
+    frame_records: list[FrameRecord],
+    skipped_existing: set[str],
+) -> list[FrameRecord]:
+    if not skipped_existing:
+        return frame_records
+
+    filtered_records: list[FrameRecord] = []
+    for frame_record in frame_records:
+        object_ids = [
+            object_id
+            for object_id in frame_record.object_ids
+            if _sample_id(frame_record.scene_id, frame_record.frame_id, object_id) not in skipped_existing
+        ]
+        if not object_ids:
+            continue
+        filtered_records.append(replace(frame_record, object_ids=object_ids, num_objects=len(object_ids)))
+    return filtered_records
 
 
 def build_preprocessed_sample(
@@ -290,6 +337,81 @@ def _write_shard(output_root: Path, shard_id: int, samples: list[PreparedSample]
     return shard_path
 
 
+def _load_shard_payload(shard_path: Path) -> dict[str, np.ndarray]:
+    with np.load(shard_path, allow_pickle=True) as data:
+        return {key: data[key] for key in data.files}
+
+
+def _records_from_shard_file(output_root: Path, shard_path: Path) -> list[ProcessedSampleRecord]:
+    payload = _load_shard_payload(shard_path)
+    num_samples = int(payload["sample_id"].shape[0])
+    relative_shard_path = str(shard_path.relative_to(output_root))
+    shard_id = int(shard_path.stem.rsplit("_", 1)[-1])
+
+    def _scalar(value: Any) -> Any:
+        return value.item() if hasattr(value, "item") else value
+
+    records: list[ProcessedSampleRecord] = []
+    for index in range(num_samples):
+        center_cam = np.asarray(payload["center_cam"][index], dtype=np.float32).astype(np.float32).tolist()
+        grasps_local = np.asarray(payload["grasps_local"][index], dtype=np.float32)
+        points_local = np.asarray(payload["points_local"][index], dtype=np.float32)
+        records.append(
+            ProcessedSampleRecord(
+                sample_id=str(_scalar(payload["sample_id"][index])),
+                shard_id=shard_id,
+                shard_path=relative_shard_path,
+                sample_offset=index,
+                scene_id=str(_scalar(payload["scene_id"][index])),
+                frame_id=str(_scalar(payload["frame_id"][index])),
+                ann_id=int(_scalar(payload["ann_id"][index])),
+                camera=str(_scalar(payload["camera"][index])),
+                object_id=int(_scalar(payload["object_id"][index])),
+                num_points=int(points_local.shape[0]),
+                num_grasps=int(grasps_local.shape[0]),
+                valid_point_count=int(_scalar(payload["valid_point_count"][index])),
+                num_points_after_workspace=int(_scalar(payload["num_points_after_workspace"][index])),
+                num_points_after_outlier=int(_scalar(payload["num_points_after_outlier"][index])),
+                center_cam=center_cam,
+                radius=float(_scalar(payload["radius"][index])),
+                factor_depth=float(_scalar(payload["factor_depth"][index])),
+            )
+        )
+    return records
+
+
+def _list_shard_files(output_root: Path) -> list[Path]:
+    shards_dir = output_root / "shards"
+    if not shards_dir.exists():
+        return []
+    return sorted(shards_dir.glob("shard_*.npz"))
+
+
+def _recover_existing_records(output_root: Path) -> tuple[list[ProcessedSampleRecord], bool]:
+    index_path = output_root / "index.jsonl"
+    existing_records = load_processed_index(index_path) if index_path.exists() else []
+    shard_files = _list_shard_files(output_root)
+    if not shard_files:
+        return existing_records, False
+
+    shard_ids_on_disk = {int(path.stem.rsplit("_", 1)[-1]) for path in shard_files}
+    shard_ids_in_index = {record.shard_id for record in existing_records}
+    if existing_records and shard_ids_in_index == shard_ids_on_disk:
+        return existing_records, False
+
+    recovered_records: list[ProcessedSampleRecord] = []
+    for shard_path in shard_files:
+        recovered_records.extend(_records_from_shard_file(output_root, shard_path))
+
+    write_jsonl(index_path, [asdict(record) for record in recovered_records])
+    LOGGER.warning(
+        "Recovered processed index from %d shard files under %s",
+        len(shard_files),
+        output_root / "shards",
+    )
+    return recovered_records, True
+
+
 def _records_for_shard(
     *,
     samples: list[PreparedSample],
@@ -350,6 +472,8 @@ def build_processed_meta(config: PreprocessConfig, *, num_frames: int, num_sampl
         "include_points_cam": bool(config.include_points_cam),
         "include_colors": bool(config.include_colors),
         "shard_size": int(config.shard_size),
+        "num_workers": int(config.num_workers),
+        "frames_per_task": int(config.frames_per_task),
         "created_by": "grasp6d_real.scripts.preprocess_graspnet",
     }
 
@@ -392,6 +516,152 @@ class ProcessedShardReader:
         return sample
 
 
+def _process_frame_record(
+    frame_record: FrameRecord,
+    *,
+    config: PreprocessConfig,
+    load_frame_fn,
+) -> list[PreparedSample]:
+    frame = load_frame_fn(
+        dataset_root=config.dataset_root,
+        scene_id=frame_record.scene_id,
+        frame_id=frame_record.frame_id,
+        camera=config.camera,
+    )
+    points_organized, valid_mask = depth_to_cloud(
+        depth=frame.depth,
+        camK=frame.camK,
+        depth_scale=frame.factor_depth,
+        organized=True,
+    )
+    scene_grasp_group = load_frame_grasp_labels(
+        frame=frame,
+        graspnet_root=config.dataset_root,
+        fric_coef_thresh=config.fric_coef_thresh,
+    ).grasp_group
+
+    prepared_samples: list[PreparedSample] = []
+    for object_id in frame_record.object_ids:
+        try:
+            object_crop = crop_object_from_frame(
+                frame,
+                object_id=int(object_id),
+                points=points_organized,
+                valid_mask=valid_mask,
+            )
+            camera_object_grasps = filter_grasps_by_object(scene_grasp_group, object_id=int(object_id))
+            local_grasp_labels = grasp_group_to_local_grasp_labels(
+                camera_object_grasps,
+                object_crop.T_cam_to_local,
+            )
+            sample_rng = np.random.default_rng(
+                _seed_for_sample(
+                    base_seed=config.random_seed,
+                    scene_index=frame_record.scene_index,
+                    frame_index=frame_record.frame_index,
+                    object_id=int(object_id),
+                )
+            )
+            sample = build_preprocessed_sample(
+                frame,
+                object_id=object_id,
+                graspnet_root=config.dataset_root,
+                num_points=config.num_points,
+                fric_coef_thresh=config.fric_coef_thresh,
+                outlier_method=config.outlier_method,
+                outlier_nb_neighbors=config.outlier_nb_neighbors,
+                outlier_std_ratio=config.outlier_std_ratio,
+                rng=sample_rng,
+                object_crop=object_crop,
+                points_organized=points_organized,
+                valid_mask=valid_mask,
+                local_grasp_labels=local_grasp_labels,
+                include_points_cam=config.include_points_cam,
+                include_colors=config.include_colors,
+                repeat_if_less=config.repeat_if_less,
+            )
+        except Exception as exc:
+            LOGGER.warning(
+                "Skip sample %s/%s object=%d: %s",
+                frame_record.scene_id,
+                frame_record.frame_id,
+                int(object_id),
+                exc,
+            )
+            continue
+        prepared_samples.append(sample)
+    return prepared_samples
+
+
+def _process_frame_record_chunk(
+    frame_records: list[FrameRecord],
+    *,
+    config: PreprocessConfig,
+    load_frame_fn,
+) -> list[PreparedSample]:
+    chunk_samples: list[PreparedSample] = []
+    for frame_record in frame_records:
+        chunk_samples.extend(_process_frame_record(frame_record, config=config, load_frame_fn=load_frame_fn))
+    return chunk_samples
+
+
+def _process_frame_record_chunk_entry(task: tuple[list[FrameRecord], PreprocessConfig, Any]) -> list[PreparedSample]:
+    frame_records, config, load_frame_fn = task
+    try:
+        return _process_frame_record_chunk(frame_records, config=config, load_frame_fn=load_frame_fn)
+    finally:
+        clear_graspnet_caches()
+
+
+def _flush_samples_to_shards(
+    *,
+    output_root: Path,
+    index_path: Path,
+    shard_id_start: int,
+    shard_size: int,
+    pending_samples: list[PreparedSample],
+) -> tuple[int, list[ProcessedSampleRecord], list[PreparedSample]]:
+    shard_id = int(shard_id_start)
+    written_records: list[ProcessedSampleRecord] = []
+
+    while len(pending_samples) >= int(shard_size):
+        shard_samples = pending_samples[: int(shard_size)]
+        shard_path = _write_shard(output_root, shard_id, shard_samples)
+        written_records.extend(
+            _records_for_shard(samples=shard_samples, shard_id=shard_id, shard_path=shard_path, output_root=output_root)
+        )
+        append_jsonl(index_path, [asdict(record) for record in written_records[-len(shard_samples) :]])
+        LOGGER.info("Wrote shard %06d with %d samples to %s", shard_id, len(shard_samples), shard_path)
+        pending_samples = pending_samples[int(shard_size) :]
+        shard_id += 1
+    return shard_id, written_records, pending_samples
+
+
+def _process_chunk_results(
+    *,
+    chunk_results: Iterable[list[PreparedSample]],
+    output_root: Path,
+    index_path: Path,
+    shard_id: int,
+    shard_size: int,
+    shard_samples: list[PreparedSample],
+    written_records: list[ProcessedSampleRecord],
+) -> tuple[int, list[ProcessedSampleRecord], list[PreparedSample], int]:
+    completed_chunks = 0
+    for chunk_samples in chunk_results:
+        shard_samples.extend(chunk_samples)
+        shard_id, new_records, shard_samples = _flush_samples_to_shards(
+            output_root=output_root,
+            index_path=index_path,
+            shard_id_start=shard_id,
+            shard_size=shard_size,
+            pending_samples=shard_samples,
+        )
+        written_records.extend(new_records)
+        completed_chunks += 1
+    return shard_id, written_records, shard_samples, completed_chunks
+
+
 def preprocess_graspnet_dataset(
     config: PreprocessConfig,
     *,
@@ -401,102 +671,94 @@ def preprocess_graspnet_dataset(
     output_root = resolve_path(config.output_root)
     assert output_root is not None
     output_root.mkdir(parents=True, exist_ok=True)
+    index_path = output_root / "index.jsonl"
 
     records = list(frame_records if frame_records is not None else load_frame_records(config.index_path))
-    rng = np.random.default_rng(int(config.random_seed))
 
     shard_samples: list[PreparedSample] = []
     written_records: list[ProcessedSampleRecord] = []
     shard_id = 0
     skipped_existing = set()
     existing_records: list[ProcessedSampleRecord] = []
-    if config.skip_existing:
-        existing_index_path = output_root / "index.jsonl"
-        if existing_index_path.exists():
-            existing_records = load_processed_index(existing_index_path)
-            skipped_existing = {record.sample_id for record in existing_records}
-            shard_id = max((record.shard_id for record in existing_records), default=-1) + 1
+    existing_records, recovered_existing = _recover_existing_records(output_root)
+    if existing_records:
+        skipped_existing = {record.sample_id for record in existing_records}
+        shard_id = max((record.shard_id for record in existing_records), default=-1) + 1
+        if config.skip_existing or recovered_existing:
+            LOGGER.info(
+                "Resuming from %d existing processed samples across %d shards",
+                len(existing_records),
+                shard_id,
+            )
+    elif index_path.exists():
+        index_path.unlink()
 
-    for frame_record in records:
-        frame = load_frame_fn(
-            dataset_root=config.dataset_root,
-            scene_id=frame_record.scene_id,
-            frame_id=frame_record.frame_id,
-            camera=config.camera,
-        )
-        points_organized, valid_mask = depth_to_cloud(
-            depth=frame.depth,
-            camK=frame.camK,
-            depth_scale=frame.factor_depth,
-            organized=True,
-        )
-        scene_grasp_group = load_frame_grasp_labels(
-            frame=frame,
-            graspnet_root=config.dataset_root,
-            fric_coef_thresh=config.fric_coef_thresh,
-        ).grasp_group
-        for object_id in frame_record.object_ids:
-            sample_id = _sample_id(frame_record.scene_id, frame_record.frame_id, object_id)
-            if sample_id in skipped_existing:
-                continue
-            try:
-                object_crop = crop_object_from_frame(
-                    frame,
-                    object_id=int(object_id),
-                    points=points_organized,
-                    valid_mask=valid_mask,
+    should_skip_existing = bool(config.skip_existing or existing_records)
+    records = _filter_existing_records(records, skipped_existing if should_skip_existing else set())
+    if not records:
+        all_records = existing_records
+        index_path = write_jsonl(index_path, [asdict(record) for record in all_records])
+        meta = build_processed_meta(config, num_frames=0, num_samples=len(all_records))
+        meta_path = write_processed_meta(output_root, meta)
+        LOGGER.info("No new frame records to process.")
+        return meta_path, index_path, all_records
+
+    num_workers = max(int(config.num_workers), 1)
+    if num_workers <= 1:
+        for frame_record in records:
+            shard_samples.extend(_process_frame_record(frame_record, config=config, load_frame_fn=load_frame_fn))
+            shard_id, new_records, shard_samples = _flush_samples_to_shards(
+                output_root=output_root,
+                index_path=index_path,
+                shard_id_start=shard_id,
+                shard_size=int(config.shard_size),
+                pending_samples=shard_samples,
+            )
+            written_records.extend(new_records)
+    else:
+        max_workers = min(num_workers, os.cpu_count() or num_workers, len(records))
+        record_chunks = _iter_frame_record_chunks(records, int(config.frames_per_task))
+        tasks = [(chunk, config, load_frame_fn) for chunk in record_chunks]
+        completed_chunks = 0
+        mp_context = mp.get_context("spawn")
+        try:
+            with ProcessPoolExecutor(max_workers=max_workers, mp_context=mp_context) as executor:
+                shard_id, written_records, shard_samples, completed_chunks = _process_chunk_results(
+                    chunk_results=executor.map(_process_frame_record_chunk_entry, tasks),
+                    output_root=output_root,
+                    index_path=index_path,
+                    shard_id=shard_id,
+                    shard_size=int(config.shard_size),
+                    shard_samples=shard_samples,
+                    written_records=written_records,
                 )
-                camera_object_grasps = filter_grasps_by_object(scene_grasp_group, object_id=int(object_id))
-                local_grasp_labels = grasp_group_to_local_grasp_labels(
-                    camera_object_grasps,
-                    object_crop.T_cam_to_local,
+        except BrokenProcessPool:
+            remaining_tasks = tasks[completed_chunks:]
+            LOGGER.exception(
+                "Process pool crashed after %d/%d chunks. Falling back to single-process for the remaining work.",
+                completed_chunks,
+                len(tasks),
+            )
+            for task in remaining_tasks:
+                chunk_samples = _process_frame_record_chunk_entry(task)
+                shard_samples.extend(chunk_samples)
+                shard_id, new_records, shard_samples = _flush_samples_to_shards(
+                    output_root=output_root,
+                    index_path=index_path,
+                    shard_id_start=shard_id,
+                    shard_size=int(config.shard_size),
+                    pending_samples=shard_samples,
                 )
-                sample = build_preprocessed_sample(
-                    frame,
-                    object_id=object_id,
-                    graspnet_root=config.dataset_root,
-                    num_points=config.num_points,
-                    fric_coef_thresh=config.fric_coef_thresh,
-                    outlier_method=config.outlier_method,
-                    outlier_nb_neighbors=config.outlier_nb_neighbors,
-                    outlier_std_ratio=config.outlier_std_ratio,
-                    rng=rng,
-                    object_crop=object_crop,
-                    points_organized=points_organized,
-                    valid_mask=valid_mask,
-                    local_grasp_labels=local_grasp_labels,
-                    include_points_cam=config.include_points_cam,
-                    include_colors=config.include_colors,
-                    repeat_if_less=config.repeat_if_less,
-                )
-            except Exception as exc:
-                LOGGER.warning(
-                    "Skip sample %s/%s object=%d: %s",
-                    frame_record.scene_id,
-                    frame_record.frame_id,
-                    int(object_id),
-                    exc,
-                )
-                continue
-            shard_samples.append(sample)
-            if len(shard_samples) >= int(config.shard_size):
-                shard_path = _write_shard(output_root, shard_id, shard_samples)
-                written_records.extend(
-                    _records_for_shard(samples=shard_samples, shard_id=shard_id, shard_path=shard_path, output_root=output_root)
-                )
-                LOGGER.info("Wrote shard %06d with %d samples to %s", shard_id, len(shard_samples), shard_path)
-                shard_samples = []
-                shard_id += 1
+                written_records.extend(new_records)
 
     if shard_samples:
         shard_path = _write_shard(output_root, shard_id, shard_samples)
-        written_records.extend(
-            _records_for_shard(samples=shard_samples, shard_id=shard_id, shard_path=shard_path, output_root=output_root)
-        )
+        final_records = _records_for_shard(samples=shard_samples, shard_id=shard_id, shard_path=shard_path, output_root=output_root)
+        written_records.extend(final_records)
+        append_jsonl(index_path, [asdict(record) for record in final_records])
         LOGGER.info("Wrote shard %06d with %d samples to %s", shard_id, len(shard_samples), shard_path)
 
     all_records = existing_records + written_records
-    index_path = write_jsonl(output_root / "index.jsonl", [asdict(record) for record in all_records])
     meta = build_processed_meta(config, num_frames=len(records), num_samples=len(all_records))
     meta_path = write_processed_meta(output_root, meta)
     LOGGER.info("Wrote %d processed sample records to %s", len(all_records), index_path)

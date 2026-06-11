@@ -75,7 +75,79 @@ outputs/vis_depth_cloud/
 对应配置文件：
 [configs/visualization/vis_depth_cloud.yaml](/home/waterbear/User_XEX/Projects/grasp6d_real/configs/visualization/vis_depth_cloud.yaml:1)
 
-## 3. Object Crop / GT Grasp 四联窗口
+## 3. 预处理样本 `graspnet_pointcloud`
+
+当你要检查 `data/graspnet_pointcloud/` 里的静态样本，而不是 `data/graspnet_raw/` 的原始 RGB-D 帧时，使用：
+
+```bash
+python -m grasp6d_real.scripts.visualize \
+  --config-name visualization/vis_processed_sample
+```
+
+默认会读取：
+
+```text
+data/graspnet_pointcloud/
+```
+
+并选择 `index.jsonl` 中第 1 个样本，也就是：
+
+```yaml
+processed_root: data/graspnet_pointcloud
+sample_index: 0
+```
+
+按 `sample_id` 精确选择：
+
+```bash
+python -m grasp6d_real.scripts.visualize \
+  --config-name visualization/vis_processed_sample \
+  sample_id=scene_0000_0000_object_015
+```
+
+按 `scene/frame/object` 过滤：
+
+```bash
+python -m grasp6d_real.scripts.visualize \
+  --config-name visualization/vis_processed_sample \
+  scene_id=scene_0000 \
+  frame_id=0000 \
+  object_id=15
+```
+
+常用覆盖项：
+
+```bash
+python -m grasp6d_real.scripts.visualize \
+  --config-name visualization/vis_processed_sample \
+  sample_index=10 \
+  open_window=true \
+  point_size=2.5 \
+  max_grasps_to_show=20
+```
+
+功能：
+
+- 读取 `index.jsonl` 和对应 `shard_*.npz`
+- 导出 sample report JSON
+- 导出 local object point cloud 的 `PLY`
+- 可选打开 Open3D 窗口，叠加显示 sample 点云和 GT grasps
+
+默认输出目录：
+
+```text
+outputs/vis_processed_sample/
+```
+
+典型输出文件：
+
+- `scene_0000_0000_object_015_report.json`
+- `scene_0000_0000_object_015_point_cloud.ply`
+
+对应配置文件：
+[configs/visualization/vis_processed_sample.yaml](/home/waterbear/User_XEX/Projects/grasp6d_real/configs/visualization/vis_processed_sample.yaml:1)
+
+## 4. Object Crop / GT Grasp 四联窗口
 
 当前下面三个配置名都走同一个四联窗口实现：
 
@@ -86,7 +158,7 @@ outputs/vis_depth_cloud/
 它们底层都调用：
 [grasp6d_real/visualization/debug_panels.py](/home/waterbear/User_XEX/Projects/grasp6d_real/grasp6d_real/visualization/debug_panels.py:1)
 
-### 3.1 vis_object_crop
+### 4.1 vis_object_crop
 
 命令：
 
@@ -98,7 +170,7 @@ python -m grasp6d_real.scripts.visualize \
   object_id=15
 ```
 
-### 3.2 vis_gt_grasp
+### 4.2 vis_gt_grasp
 
 命令：
 
@@ -111,7 +183,7 @@ python -m grasp6d_real.scripts.visualize \
   max_grasps_to_show=20
 ```
 
-### 3.3 vis_debug_panels
+### 4.3 vis_debug_panels
 
 命令：
 
@@ -156,12 +228,12 @@ python -m grasp6d_real.scripts.visualize \
 - [configs/visualization/vis_gt_grasp.yaml](/home/waterbear/User_XEX/Projects/grasp6d_real/configs/visualization/vis_gt_grasp.yaml:1)
 - [configs/visualization/vis_debug_panels.yaml](/home/waterbear/User_XEX/Projects/grasp6d_real/configs/visualization/vis_debug_panels.yaml:1)
 
-## 4. 单样本调试：点云清洗 / 固定点数采样 / 变换检查
+## 5. 单样本调试：点云清洗 / 固定点数采样 / 变换检查
 
 单样本调试入口：
 [grasp6d_real/scripts/debug_single_sample.py](/home/waterbear/User_XEX/Projects/grasp6d_real/grasp6d_real/scripts/debug_single_sample.py:1)
 
-### 4.1 仅输出数值摘要
+### 5.1 仅输出数值摘要
 
 ```bash
 python -m grasp6d_real.scripts.debug_single_sample \
@@ -180,7 +252,7 @@ python -m grasp6d_real.scripts.debug_single_sample \
 - `sampled`
 - local/camera round-trip 误差
 
-### 4.2 输出 JSON 调试报告
+### 5.2 输出 JSON 调试报告
 
 ```bash
 python -m grasp6d_real.scripts.debug_single_sample \
@@ -203,7 +275,7 @@ outputs/debug_single_sample/
 
 - `scene_0000_0000_object_015_report.json`
 
-### 4.3 打开点云清洗前后对比窗口
+### 5.3 打开点云清洗前后对比窗口
 
 ```bash
 python -m grasp6d_real.scripts.debug_single_sample \
@@ -232,7 +304,7 @@ python -m grasp6d_real.scripts.debug_single_sample \
 - 平移
 - 缩放
 
-### 4.4 同时保存报告并打开窗口
+### 5.4 同时保存报告并打开窗口
 
 ```bash
 python -m grasp6d_real.scripts.debug_single_sample \

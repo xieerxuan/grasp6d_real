@@ -217,7 +217,7 @@ workspace:
 
 train:
   batch_size: 32
-  num_workers: 8
+  num_workers: 16
   max_epochs: 200
   grad_clip_norm: 1.0
   log_interval: 20
@@ -1352,6 +1352,42 @@ gg.save_npy(path)
 
 GraspNetAPI 评估文档要求 prediction dump 以 `scene_xxxx/camera/xxxx.npy` 形式组织，并使用 `GraspNetEval` 评估。([GraspnetAPI](https://graspnetapi.readthedocs.io/en/latest/index.html?utm_source=chatgpt.com))
 
+除了 scene-level AP / accuracy 这类汇总指标，本地评估还要保留每个测试样本中由模型生成的每个预测 grasp 的诊断信息，重点关注以下两项：
+
+```text
+1. collision: 该 grasp 是否与场景/物体发生碰撞
+2. valid contact / non-empty closing region:
+   该 grasp 的夹爪闭合区域内是否包含足够的物体点，
+   用作“是否存在有效接触”的近似几何判定
+```
+
+这里第二项在实现层面不要表述成“必须返回精确物理接触点坐标”，第一版只要求输出一个逐 grasp 的布尔标记或等价 mask，表示：
+
+```text
+closing region non-empty == true  -> 认为存在有效接触
+closing region non-empty == false -> 认为该 grasp 为空抓取/无有效接触
+```
+
+因此 `eval_adapter.py` 除了调用 `GraspNetEval` 获得汇总结果，还应支持保留或导出逐样本、逐 grasp 的原始评估列表，至少包括：
+
+```python
+{
+  "scene_id": int,
+  "ann_id": int,
+  "grasp_index": int,
+  "score": float,
+  "collision": bool,
+  "valid_contact": bool,
+}
+```
+
+其中：
+
+```text
+collision      对应 GraspNetAPI 内部 collision mask
+valid_contact  对应 GraspNetAPI 内部 closing region 非空判定
+```
+
 评估命令：
 
 ```bash
@@ -1380,6 +1416,11 @@ eval:
 2. 本地评估只在 `scene_0025` 到 `scene_0029` 上进行
 3. 评估接口应支持 `eval_scene` / 自定义 `scene_ids` 批量评估
 4. 不把这组结果称作 official benchmark AP
+5. 评估结果除汇总指标外，还必须能回溯每个测试样本中每个预测 grasp 的 `collision` 与 `valid_contact`
+6. 汇总统计中应至少额外报告：
+   - collision grasp ratio
+   - non-empty closing region ratio
+   - collision-free and valid-contact ratio
 ```
 
 ------
