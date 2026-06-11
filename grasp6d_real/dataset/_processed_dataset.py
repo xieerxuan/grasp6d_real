@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import zlib
 from pathlib import Path
 from typing import Any
 
@@ -16,25 +15,14 @@ from grasp6d_real.graspnet.dataset_writer import (
     load_processed_meta,
 )
 
-
-def _scene_index(scene_id: str) -> int:
-    return int(str(scene_id).split("_")[-1])
-
-
-def _stable_bucket(value: str, modulo: int) -> int:
-    if modulo <= 0:
-        raise ValueError(f"modulo must be positive, got {modulo}")
-    return zlib.crc32(value.encode("utf-8")) % modulo
-
-
 class ProcessedObjectDatasetBase(Dataset):
     """Shared reader for object-level preprocessed GraspNet samples.
 
     Split policy:
     - `all`: keep every record
-    - `test`: keep scenes with `scene_index >= 100`
-    - `train` / `val`: keep scenes with `scene_index < 100`, then use a
-      deterministic hash holdout over `sample_id` to reserve validation samples.
+    - `train`: keep scene_0000 - scene_0019
+    - `val`: keep scene_0020 - scene_0024
+    - `test`: keep scene_0025 - scene_0029
     """
 
     def __init__(
@@ -45,7 +33,6 @@ class ProcessedObjectDatasetBase(Dataset):
         camera: str | None = None,
         seed: int = 0,
         max_samples: int | None = None,
-        val_holdout_stride: int = 10,
     ) -> None:
         root = resolve_path(processed_root)
         if root is None:
@@ -54,7 +41,6 @@ class ProcessedObjectDatasetBase(Dataset):
         self.meta = load_processed_meta(root / "meta.json")
         self.split = str(split)
         self.seed = int(seed)
-        self.val_holdout_stride = max(int(val_holdout_stride), 2)
         self.camera = str(camera or self.meta.get("camera", "realsense"))
         self.reader = ProcessedShardReader(root)
 
@@ -73,19 +59,10 @@ class ProcessedObjectDatasetBase(Dataset):
 
     def _keep_record(self, record: ProcessedSampleRecord) -> bool:
         split = self.split.lower()
-        scene_idx = _scene_index(record.scene_id)
         if split == "all":
             return True
-        if split == "test":
-            return scene_idx >= 100
-        if scene_idx >= 100:
-            return False
-
-        bucket = _stable_bucket(record.sample_id, self.val_holdout_stride)
-        if split == "train":
-            return bucket != 0
-        if split == "val":
-            return bucket == 0
+        if split in {"train", "val", "test"}:
+            return record.split == split
         raise ValueError(f"unsupported split={self.split!r}")
 
     def _rng_for_index(self, index: int, *, salt: int = 0) -> np.random.Generator:

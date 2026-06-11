@@ -23,7 +23,7 @@ from grasp6d_real.model.representation.grasp_repr import (
     rotation_translation_to_grasp_repr,
     rotation_translation_to_grasp_repr_np,
 )
-from grasp6d_real.model.representation.rotation_6d import (
+from grasp6d_real.common.rotation import (
     EPS,
     matrix_to_rotation_6d,
     matrix_to_rotation_6d_np,

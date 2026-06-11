@@ -39,6 +39,7 @@ def test_build_frame_index(tmp_path: Path) -> None:
     sample = rows[0]
     assert sample["scene_id"] == "scene_0000"
     assert sample["scene_index"] == 0
+    assert sample["split"] == "train"
     assert sample["camera"] == "realsense"
     assert sample["frame_id"] == "0000"
     assert sample["frame_index"] == 0
@@ -46,3 +47,8 @@ def test_build_frame_index(tmp_path: Path) -> None:
     assert sample["meta_path"].endswith("/realsense/meta/0000.mat")
     assert sample["num_objects"] == len(sample["object_ids"])
     assert sample["factor_depth"] > 0.0
+
+    assert rows[20 * 256]["scene_id"] == "scene_0020"
+    assert rows[20 * 256]["split"] == "val"
+    assert rows[25 * 256]["scene_id"] == "scene_0025"
+    assert rows[25 * 256]["split"] == "test"

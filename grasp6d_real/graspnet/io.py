@@ -18,6 +18,7 @@ from grasp6d_real.graspnet.constants import FRAME_FILE_SUFFIXES
 class FrameRecord:
     scene_index: int
     scene_id: str
+    split: str
     camera: str
     frame_index: int
     frame_id: str
@@ -39,7 +40,12 @@ class FrameRecord:
 
     @classmethod
     def from_json(cls, line: str) -> "FrameRecord":
-        return cls(**json.loads(line))
+        payload = json.loads(line)
+        if "split" not in payload:
+            from grasp6d_real.graspnet.splits import split_from_scene_id
+
+            payload["split"] = split_from_scene_id(payload["scene_id"])
+        return cls(**payload)
 
 
 @dataclass

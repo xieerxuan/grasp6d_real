@@ -24,6 +24,7 @@ from grasp6d_real.graspnet.label_adapter import (
     load_object_local_grasp_labels,
 )
 from grasp6d_real.graspnet.object_crop import ObjectCrop, crop_object_from_frame
+from grasp6d_real.graspnet.splits import split_from_scene_id
 
 
 LOGGER = get_logger(__name__)
@@ -35,6 +36,7 @@ PROCESSED_INDEX_FIELD_NAMES = (
     "shard_path",
     "sample_offset",
     "scene_id",
+    "split",
     "frame_id",
     "ann_id",
     "camera",
@@ -118,6 +120,7 @@ class ProcessedSampleRecord:
     shard_path: str
     sample_offset: int
     scene_id: str
+    split: str
     frame_id: str
     ann_id: int
     camera: str
@@ -136,7 +139,12 @@ class ProcessedSampleRecord:
 
     @classmethod
     def from_json(cls, line: str) -> "ProcessedSampleRecord":
-        return cls(**json.loads(line))
+        payload = json.loads(line)
+        if "split" not in payload:
+            from grasp6d_real.graspnet.splits import split_from_scene_id
+
+            payload["split"] = split_from_scene_id(payload["scene_id"])
+        return cls(**payload)
 
 
 @dataclass(frozen=True)
@@ -195,6 +203,11 @@ def _local_grasps_to_repr(grasps_raw_17d: np.ndarray) -> tuple[np.ndarray, np.nd
 def _frame_record_from_row(row: dict[str, Any] | FrameRecord) -> FrameRecord:
     if isinstance(row, FrameRecord):
         return row
+    if "split" not in row:
+        from grasp6d_real.graspnet.splits import split_from_scene_id
+
+        row = dict(row)
+        row["split"] = split_from_scene_id(row["scene_id"])
     return FrameRecord(**row)
 
 
@@ -420,6 +433,11 @@ def _records_from_shard_file(output_root: Path, shard_path: Path) -> list[Proces
                 shard_path=relative_shard_path,
                 sample_offset=index,
                 scene_id=str(_scalar(payload["scene_id"][index])),
+                split=(
+                    str(_scalar(payload["split"][index]))
+                    if "split" in payload
+                    else split_from_scene_id(str(_scalar(payload["scene_id"][index])))
+                ),
                 frame_id=str(_scalar(payload["frame_id"][index])),
                 ann_id=int(_scalar(payload["ann_id"][index])),
                 camera=str(_scalar(payload["camera"][index])),
@@ -478,14 +496,15 @@ def _records_for_shard(
 ) -> list[ProcessedSampleRecord]:
     relative_shard_path = str(shard_path.relative_to(output_root))
     return [
-        ProcessedSampleRecord(
-            sample_id=sample.sample_id,
-            shard_id=int(shard_id),
-            shard_path=relative_shard_path,
-            sample_offset=int(index),
-            scene_id=sample.scene_id,
-            frame_id=sample.frame_id,
-            ann_id=sample.ann_id,
+            ProcessedSampleRecord(
+                sample_id=sample.sample_id,
+                shard_id=int(shard_id),
+                shard_path=relative_shard_path,
+                sample_offset=int(index),
+                scene_id=sample.scene_id,
+                split=split_from_scene_id(sample.scene_id),
+                frame_id=sample.frame_id,
+                ann_id=sample.ann_id,
             camera=sample.camera,
             object_id=sample.object_id,
             num_points=int(sample.points_local.shape[0]),
@@ -579,7 +598,15 @@ def load_processed_meta(path: str | Path) -> dict[str, Any]:
 
 def load_processed_index(path: str | Path) -> list[ProcessedSampleRecord]:
     rows = load_jsonl(path)
-    return [ProcessedSampleRecord(**row) for row in rows]
+    records: list[ProcessedSampleRecord] = []
+    for row in rows:
+        payload = dict(row)
+        if "split" not in payload:
+            from grasp6d_real.graspnet.splits import split_from_scene_id
+
+            payload["split"] = split_from_scene_id(payload["scene_id"])
+        records.append(ProcessedSampleRecord(**payload))
+    return records
 
 
 class ProcessedShardReader:

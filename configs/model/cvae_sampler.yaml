@@ -1,4 +1,8 @@
 name: cvae_sampler
+
+# CVAE sampler with point-wise concatenation:
+# posterior input  = [points, tiled_grasp]
+# decoder input    = [points, tiled_latent]
 encoder:
   _target_: grasp6d_real.model.encoder.pointnet_encoder.PointNetEncoder
   hidden_dims: [64, 64, 64, 128]
@@ -6,5 +10,7 @@ encoder:
   use_batch_norm: true
   enable_input_transform: true
   enable_feature_transform: true
-latent_dim: 32
+latent_dim: 2
 grasp_dim: 10
+posterior_hidden_dims: [512, 256]
+decoder_hidden_dims: [512, 256]

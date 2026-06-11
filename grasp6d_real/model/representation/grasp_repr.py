@@ -6,7 +6,7 @@ from typing import overload
 import numpy as np
 import torch
 
-from grasp6d_real.model.representation.rotation_6d import (
+from grasp6d_real.common.rotation import (
     matrix_to_rotation_6d,
     matrix_to_rotation_6d_np,
     rotation_6d_to_matrix,

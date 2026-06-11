@@ -6,7 +6,7 @@ from typing import Any
 
 import torch
 
-from grasp6d_real.model.representation.rotation_6d import matrix_to_rotation_6d, rotation_6d_to_matrix
+from grasp6d_real.common.rotation import matrix_to_rotation_6d, rotation_6d_to_matrix
 
 Sample = dict[str, Any]
 

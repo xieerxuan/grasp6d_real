@@ -33,10 +33,17 @@ scheduler:
   name: cosine
   warmup_steps: 1000
 
+loss:
+  kl_weight: 0.01
+  reconstruction_loss_type: l1
+  reconstruction_reduction: mean
+  smooth_l1_beta: 0.01
+
 checkpoint:
   monitor: val/loss
   mode: min
   save_top_k: 3
+  resume_path: null
 
 hydra:
   run:

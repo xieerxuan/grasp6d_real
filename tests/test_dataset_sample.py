@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import json
 
 import torch
 from torch.utils.data import DataLoader
@@ -153,3 +154,25 @@ def test_grasp_batch_collate_keeps_variable_length_tensors_as_lists() -> None:
     assert tuple(collated["grasps"][1].shape) == (3, 10)
     assert collated["sample_id"] == ["a", "b"]
     assert torch.equal(collated["is_negative"], torch.tensor([False, True]))
+
+
+def test_dataset_split_matches_fixed_scene_ranges() -> None:
+    index_path = "data/graspnet_pointcloud/index.jsonl"
+    with open(index_path, "r", encoding="utf-8") as handle:
+        rows = [json.loads(line) for line in handle if line.strip()]
+
+    train_expected = sum(1 for row in rows if int(row["scene_id"].split("_")[-1]) <= 19)
+    val_expected = sum(1 for row in rows if 20 <= int(row["scene_id"].split("_")[-1]) <= 24)
+    test_expected = sum(1 for row in rows if 25 <= int(row["scene_id"].split("_")[-1]) <= 29)
+
+    train_dataset = CVAESamplerDataset(processed_root="data/graspnet_pointcloud", split="train", seed=1)
+    val_dataset = CVAESamplerDataset(processed_root="data/graspnet_pointcloud", split="val", seed=1)
+    test_dataset = CVAESamplerDataset(processed_root="data/graspnet_pointcloud", split="test", seed=1)
+
+    assert len(train_dataset) == train_expected
+    assert len(val_dataset) == val_expected
+    assert len(test_dataset) == test_expected
+
+    assert all(int(record.scene_id.split("_")[-1]) <= 19 for record in train_dataset.records)
+    assert all(20 <= int(record.scene_id.split("_")[-1]) <= 24 for record in val_dataset.records)
+    assert all(25 <= int(record.scene_id.split("_")[-1]) <= 29 for record in test_dataset.records)

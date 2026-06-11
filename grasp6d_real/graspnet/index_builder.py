@@ -16,6 +16,7 @@ from grasp6d_real.graspnet.constants import (
     ROOT_REQUIRED_DIRS,
 )
 from grasp6d_real.graspnet.io import FrameRecord, list_frame_ids, load_frame_meta, write_jsonl
+from grasp6d_real.graspnet.splits import split_from_scene_index
 
 LOGGER = get_logger(__name__)
 
@@ -167,6 +168,7 @@ def build_frame_index(dataset_root: str | Path, output_path: str | Path, camera:
             record = FrameRecord(
                 scene_index=int(scene_dir.name.split("_")[-1]),
                 scene_id=scene_dir.name,
+                split=split_from_scene_index(int(scene_dir.name.split("_")[-1])),
                 camera=camera,
                 frame_index=int(frame_id),
                 frame_id=frame_id,

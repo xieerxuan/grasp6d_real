@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 import torch
 
-from grasp6d_real.model.representation.rotation_6d import (
+from grasp6d_real.common.rotation import (
     matrix_to_rotation_6d,
     matrix_to_rotation_6d_np,
     project_rotation_6d,

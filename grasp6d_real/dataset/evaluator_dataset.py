@@ -8,7 +8,7 @@ import numpy as np
 import torch
 
 from grasp6d_real.dataset._processed_dataset import ProcessedObjectDatasetBase
-from grasp6d_real.model.representation.rotation_6d import matrix_to_rotation_6d_np, rotation_6d_to_matrix_np
+from grasp6d_real.common.rotation import matrix_to_rotation_6d_np, rotation_6d_to_matrix_np
 
 
 class EvaluatorDataset(ProcessedObjectDatasetBase):
@@ -22,7 +22,6 @@ class EvaluatorDataset(ProcessedObjectDatasetBase):
         camera: str | None = None,
         seed: int = 0,
         max_samples: int | None = None,
-        val_holdout_stride: int = 10,
         negative_ratio: float = 0.5,
         hard_negative_ratio: float = 0.5,
         translation_noise_scale: float = 0.015,
@@ -37,7 +36,6 @@ class EvaluatorDataset(ProcessedObjectDatasetBase):
             camera=camera,
             seed=seed,
             max_samples=max_samples,
-            val_holdout_stride=val_holdout_stride,
         )
         self.negative_ratio = float(negative_ratio)
         self.hard_negative_ratio = float(hard_negative_ratio)

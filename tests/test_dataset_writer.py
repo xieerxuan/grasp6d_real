@@ -63,6 +63,7 @@ def test_preprocess_graspnet_dataset_writes_readable_shards(tmp_path: Path) -> N
     assert len(index_records) == len(records)
     assert index_records[0].scene_id == frame_records[0].scene_id
     assert set(index_records[0].__dict__.keys()) == set(PROCESSED_INDEX_FIELD_NAMES)
+    assert index_records[0].split == frame_records[0].split
 
     reader = ProcessedShardReader(config.output_root)
     sample = reader.load_sample(index_records[0])
@@ -112,6 +113,7 @@ def test_preprocess_graspnet_dataset_meta_tracks_current_artifact_contract(tmp_p
         assert record.num_points == meta["num_points"]
         assert record.factor_depth == meta["depth_scale"]
         assert record.shard_path.startswith("shards/shard_")
+        assert record.split in {"train", "val", "test"}
 
 
 def test_preprocess_graspnet_dataset_parallel_writes_readable_shards(tmp_path: Path) -> None:
@@ -325,3 +327,72 @@ def test_inspect_processed_sample_works_without_meta_json(tmp_path: Path) -> Non
 
     assert result["report"]["meta"]["metadata_complete"] is False
     assert Path(result["report_path"]).exists()
+
+
+def test_load_processed_index_backfills_split_for_legacy_rows(tmp_path: Path) -> None:
+    legacy_index = tmp_path / "index.jsonl"
+    write_jsonl(
+        legacy_index,
+        [
+            {
+                "sample_id": "scene_0000_0000_object_001",
+                "shard_id": 0,
+                "shard_path": "shards/shard_000000.npz",
+                "sample_offset": 0,
+                "scene_id": "scene_0000",
+                "frame_id": "0000",
+                "ann_id": 0,
+                "camera": "realsense",
+                "object_id": 1,
+                "num_points": 1024,
+                "num_grasps": 8,
+                "valid_point_count": 900,
+                "num_points_after_workspace": 900,
+                "num_points_after_outlier": 860,
+                "center_cam": [0.0, 0.0, 0.5],
+                "radius": 0.12,
+                "factor_depth": 1000.0,
+            },
+            {
+                "sample_id": "scene_0023_0000_object_001",
+                "shard_id": 0,
+                "shard_path": "shards/shard_000000.npz",
+                "sample_offset": 1,
+                "scene_id": "scene_0023",
+                "frame_id": "0000",
+                "ann_id": 0,
+                "camera": "realsense",
+                "object_id": 1,
+                "num_points": 1024,
+                "num_grasps": 8,
+                "valid_point_count": 900,
+                "num_points_after_workspace": 900,
+                "num_points_after_outlier": 860,
+                "center_cam": [0.0, 0.0, 0.5],
+                "radius": 0.12,
+                "factor_depth": 1000.0,
+            },
+            {
+                "sample_id": "scene_0028_0000_object_001",
+                "shard_id": 0,
+                "shard_path": "shards/shard_000000.npz",
+                "sample_offset": 2,
+                "scene_id": "scene_0028",
+                "frame_id": "0000",
+                "ann_id": 0,
+                "camera": "realsense",
+                "object_id": 1,
+                "num_points": 1024,
+                "num_grasps": 8,
+                "valid_point_count": 900,
+                "num_points_after_workspace": 900,
+                "num_points_after_outlier": 860,
+                "center_cam": [0.0, 0.0, 0.5],
+                "radius": 0.12,
+                "factor_depth": 1000.0,
+            },
+        ],
+    )
+
+    records = load_processed_index(legacy_index)
+    assert [record.split for record in records] == ["train", "val", "test"]
