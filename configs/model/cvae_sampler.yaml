@@ -7,4 +7,4 @@ encoder:
   enable_input_transform: true
   enable_feature_transform: true
 latent_dim: 32
-grasp_dim: 9
+grasp_dim: 10

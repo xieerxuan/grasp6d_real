@@ -51,11 +51,14 @@ class EvaluatorDataset(ProcessedObjectDatasetBase):
         return len(self.records)
 
     def __getitem__(self, index: int) -> dict[str, Any]:
-        record, _sample, points, grasps, scores = self._load_object_sample(index)
+        record, _sample, points, grasps, scores, widths, depths, heights = self._load_object_sample(index)
         rng = self._rng_for_index(index, salt=31)
         positive_index = int(rng.integers(0, grasps.shape[0]))
         positive_grasp = grasps[positive_index].astype(np.float32, copy=True)
         positive_quality = float(scores[positive_index])
+        positive_width = float(widths[positive_index])
+        positive_depth = float(depths[positive_index])
+        positive_height = float(heights[positive_index])
 
         sample_negative = bool(rng.random() < self.negative_ratio)
         if sample_negative:
@@ -68,7 +71,12 @@ class EvaluatorDataset(ProcessedObjectDatasetBase):
                 )
                 negative_kind = "hard"
             else:
-                grasp = self._sample_random_negative(points=points, radius=float(record.radius), rng=rng)
+                grasp = self._sample_random_negative(
+                    points=points,
+                    candidate_widths=widths,
+                    radius=float(record.radius),
+                    rng=rng,
+                )
                 negative_kind = "random"
             label = 0.0
             quality = 0.0
@@ -84,8 +92,14 @@ class EvaluatorDataset(ProcessedObjectDatasetBase):
             "grasp": self._to_tensor(grasp),
             "label": torch.tensor(label, dtype=torch.float32),
             "quality": torch.tensor(float(quality), dtype=torch.float32),
+            "grasp_width": torch.tensor(float(grasp[9]), dtype=torch.float32),
+            "grasp_depth": torch.tensor(positive_depth, dtype=torch.float32),
+            "grasp_height": torch.tensor(positive_height, dtype=torch.float32),
             "positive_grasp": self._to_tensor(positive_grasp),
             "positive_quality": torch.tensor(positive_quality, dtype=torch.float32),
+            "positive_grasp_width": torch.tensor(positive_width, dtype=torch.float32),
+            "positive_grasp_depth": torch.tensor(positive_depth, dtype=torch.float32),
+            "positive_grasp_height": torch.tensor(positive_height, dtype=torch.float32),
             "positive_index": positive_index,
             "is_negative": bool(sample_negative),
             "negative_kind": negative_kind,
@@ -147,11 +161,15 @@ class EvaluatorDataset(ProcessedObjectDatasetBase):
     def _sample_random_negative(
         *,
         points: np.ndarray,
+        candidate_widths: np.ndarray,
         radius: float,
         rng: np.random.Generator,
     ) -> np.ndarray:
         if points.shape[0] == 0:
             raise ValueError("points must be non-empty")
+        widths = np.asarray(candidate_widths, dtype=np.float32)
+        if widths.ndim != 1 or widths.shape[0] == 0:
+            raise ValueError(f"candidate_widths must have shape [M], got {widths.shape}")
         anchor = points[int(rng.integers(0, points.shape[0]))].astype(np.float32, copy=True)
         offset = rng.normal(loc=0.0, scale=max(radius * 0.25, 0.02), size=(3,)).astype(np.float32)
         translation = anchor + offset
@@ -161,4 +179,5 @@ class EvaluatorDataset(ProcessedObjectDatasetBase):
         if np.linalg.det(q) < 0:
             q[:, 0] *= -1.0
         rot6d = matrix_to_rotation_6d_np(q.astype(np.float32))
-        return np.concatenate([translation, rot6d], axis=0).astype(np.float32)
+        width = np.array([float(widths[int(rng.integers(0, widths.shape[0]))])], dtype=np.float32)
+        return np.concatenate([translation, rot6d, width], axis=0).astype(np.float32)

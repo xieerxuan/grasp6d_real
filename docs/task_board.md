@@ -44,25 +44,25 @@
 | T12 | DONE | 建立单样本调试脚本 | T09, T11 | `debug_single_sample.py` | 可一键查看 crop、GT grasp、变换结果 |
 | T13 | DONE | 实现预处理训练数据写盘 | T10, T11, T12 | `grasp6d_real/graspnet/dataset_writer.py`、`preprocess_graspnet.py` | 随机抽查 100 个预处理 sample 不报错，数据落在 `data/graspnet_pointcloud/` |
 | T14 | DONE | 基于现有预处理产物收口 metadata、索引与版本说明 | T13 | 当前 `data/graspnet_pointcloud/` 的 `meta.json`、`index.jsonl`、shard 约定与兼容说明 | 能基于现有产物明确追踪 camera、depth_scale、num_points、grasp_repr |
-| T15 | DONE | 实现 CVAE sampler dataset | T13 | `grasp6d_real/dataset/cvae_sampler_dataset.py` | 单 batch `points` 为 `[B, 1024, 3]`，`grasp` 为 `[B, 9]` |
-| T16 | DONE | 实现 evaluator dataset 与负样本采样 | T13 | `grasp6d_real/dataset/evaluator_dataset.py` | 正负样本比例正确，负样本可视化合理 |
+| T15 | DONE | 实现 CVAE sampler dataset | T13 | `grasp6d_real/dataset/cvae_sampler_dataset.py` | 单 batch `points` 为 `[B, 1024, 3]`，`grasp` 为 `[B, 9]`；但需按新方案回查是否升级为 `[B, 10]` 并纳入 `width` |
+| T16 | DONE | 实现 evaluator dataset 与负样本采样 | T13 | `grasp6d_real/dataset/evaluator_dataset.py` | 正负样本比例正确，负样本可视化合理；但需按新方案回查 evaluator 样本是否统一使用 `pose + width` |
 | T17 | DONE | 实现数据增强、collate、基础 transforms | T15, T16 | `collate.py`、`transforms.py` | dataloader 稳定，batch 组装无 shape 错误 |
 | T18 | DONE | 实现 `rotation_6d` 表示与变换工具 | T01 | `grasp6d_real/model/representation/rotation_6d.py` | `rot6d -> R` 数值稳定，无 NaN |
 | T19 | DONE | 实现 PointNet encoder baseline | T15 | `grasp6d_real/model/encoder/pointnet_encoder.py` | 可用于 overfit，后续可替换 backbone |
-| T20 | DONE | 实现 grasp 表示与 control points 工具 | T18 | `grasp_repr.py` | GT 与预测 grasp 可统一转成 control points |
-| T21 | TODO | 实现 CVAE sampler 网络 | T18, T19, T20 | `cvae_sampler.py`、`cvae_decoder.py` | 输出 `grasp_pred`、`mu`、`logvar`，前向可跑通 |
-| T22 | TODO | 实现 CVAE loss | T21 | `cvae_loss.py` | 包含 control-point reconstruction 与 KL loss |
+| T20 | DONE | 实现 grasp 表示与 control points 工具 | T18 | `grasp_repr.py` | GT 与预测 grasp 可统一转成 control points；但需回查 control points 是否已显式使用 `width` 和 Franka 几何 |
+| T21 | TODO | 实现 CVAE sampler 网络 | T18, T19, T20 | `cvae_sampler.py`、`cvae_decoder.py` | 输出 `grasp_pred`、`mu`、`logvar`，前向可跑通；内部 grasp 表示为 `[t, rot6d, width]` |
+| T22 | TODO | 实现 CVAE loss | T21 | `cvae_loss.py` | 包含 control-point reconstruction 与 KL loss，`width` 通过 control points 进入重建损失，不单列独立回归项 |
 | T23 | TODO | 实现 sampler 训练 workspace | T03, T15, T21, T22 | `train_cvae_sampler_workspace.py` | 支持 train/val/checkpoint/logging |
 | T24 | TODO | 完成 sampler overfit 验证 | T23 | overfit 配置与结果记录 | 16 个 object crop 上 loss 明显下降，预测逐渐贴近 GT |
-| T25 | TODO | 实现 grasp evaluator 网络 | T16, T19, T20 | `grasp_evaluator.py`、`evaluator_loss.py` | 可对候选 grasp 输出二分类分数 |
+| T25 | TODO | 实现 grasp evaluator 网络 | T16, T19, T20 | `grasp_evaluator.py`、`evaluator_loss.py` | 可对候选 grasp 输出二分类分数，gripper geometry 必须使用 `pose + width` 展开 |
 | T26 | TODO | 实现 evaluator 训练 workspace | T03, T16, T25 | `train_cvae_evaluator_workspace.py` | 训练、验证、checkpoint 完整 |
 | T27 | TODO | 完成 evaluator overfit 与 AUC 验证 | T26 | 训练结果记录 | 小样本 acc > 95%，validation AUC 明显高于随机 |
-| T28 | TODO | 实现 gradient refiner | T25 | `gradient_refiner.py` | refinement 后 evaluator score 上升，rotation 不出现 NaN |
-| T29 | TODO | 实现 `CVAE6DGraspPolicy` | T21, T25, T28 | `cvae_6dof_policy.py` | 完成 sample、score、top-K、refine、NMS、17D 转换 |
-| T30 | TODO | 实现 width/depth 最近邻继承策略 | T29 | pose 到 GT attribute 的后处理逻辑 | 输出 `GraspGroup` 时 `width/depth/height` 合法 |
+| T28 | TODO | 实现 gradient refiner | T25 | `gradient_refiner.py` | refinement 后 evaluator score 上升，rotation 不出现 NaN，且 `width` 在 Franka 合法范围内可优化 |
+| T29 | TODO | 实现 `CVAE6DGraspPolicy` | T21, T25, T28 | `cvae_6dof_policy.py` | 完成 sample、score、top-K、refine、NMS、17D 转换；内部输出为 `pose + width` |
+| T30 | TODO | 实现 depth 最近邻继承与 17D 补全策略 | T29 | `pose + width` 到 GT attribute 的后处理逻辑 | 输出 `GraspGroup` 时保留模型预测 `width`，并补全合法 `depth/height` |
 | T31 | TODO | 实现 scene-level inference workspace | T03, T29, T30 | `infer_cvae_workspace.py` | 可遍历 scene、逐物体预测并合并 grasp |
 | T32 | TODO | 实现 dump adapter | T31 | `dump_adapter.py` | 输出目录与 `scene_xxxx/camera/xxxx.npy` 规范一致 |
-| T33 | TODO | 实现本地评估封装 | T32 | `eval_adapter.py`、`eval_graspnet_workspace.py` | 可对 `scene_0025` 到 `scene_0029` 调用 `GraspNetEval` 完成本地评估，并输出 scene-level 汇总指标 |
+| T33 | TODO | 实现本地评估封装 | T32 | `eval_adapter.py`、`eval_graspnet_workspace.py` | 可对 `scene_0025` 到 `scene_0029` 调用 `GraspNetEval` 完成本地评估，并输出 scene-level 汇总指标；需确认 dump 的 `width` 来自模型预测而非 GT 继承 |
 | T33A | TODO | 导出逐 grasp 碰撞与有效接触诊断 | T33 | `eval_adapter.py` 逐样本诊断输出、统计汇总 | 对每个测试样本中每个预测 grasp 保留 `score`、`collision`、`valid_contact`，并汇总 `collision grasp ratio`、`non-empty closing region ratio`、`collision-free and valid-contact ratio` |
 | T34 | TODO | 实现 object crop 可视化 | T08 | `vis_object_crop` 配置 | 可显示 full scene、crop、local frame axes |
 | T35 | TODO | 实现 GT grasp 可视化 | T09 | `vis_gt_grasp` 配置 | 可显示 object points 与 positive GT grasps |
@@ -73,6 +73,17 @@
 | T40 | TODO | 预留 diffusion 扩展接口 | T03, T20, T29 | algorithm / policy / workspace 扩展点 | 不改现有 CVAE 主流程即可新增新方法 |
 
 ## 4. 推荐推进顺序
+
+### 已完成任务的回查修正
+
+以下任务虽然当前标记为 `DONE`，但在文档口径改为 `pose + width`、Franka 几何假设之后，建议补一次定向回查：
+
+- `T15`：确认 sampler dataset 已输出 `[t, rot6d, width]`，而不是旧的 9D pose-only 表示。
+- `T16`：确认 evaluator dataset 的正负样本构造、字段和缓存格式已经包含 `width`。
+- `T17`：确认 collate / transforms 不会丢失或错误增强 `width`。
+- `T20`：确认 control points / gripper geometry 工具使用的是 Franka 等效几何，并且 `width` 已真实参与几何展开。
+
+如果这四项里任一项还是旧语义，建议新增一个小修正批次统一补齐，而不要等到 T21 以后再被动返工。
 
 ### Sprint A：数据与几何基础
 

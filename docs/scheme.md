@@ -249,11 +249,12 @@ name: cvae_6dof
 grasp_repr:
   rotation: rot6d
   translation_frame: local
-  predict_width: false
+  predict_width: true
+  width_range: [0.0, 0.08]
   predict_depth: false
   fixed_height: 0.02
-  width_source: graspnet_label
-  depth_source: graspnet_label
+  depth_source: nearest_gt_for_dump
+  gripper_geometry: franka
 
 sampler:
   latent_dim: 2
@@ -593,22 +594,23 @@ class LocalGraspLabel:
 ```text
 translation: 3
 rotation_6d: 6
-total: 9D
+width: 1
+total: 10D
 ```
 
 即：
 
 ```python
-grasp_vec = [tx, ty, tz, r6d_0, ..., r6d_5]
+grasp_vec = [tx, ty, tz, r6d_0, ..., r6d_5, width]
 ```
 
-`width/depth/height` 仍然作为标签属性保存，供 dump、可视化和后处理使用；但 sampler/evaluator/refiner 的网络输入输出只使用 6-DOF 位姿本身。这样更接近原始 6-DOF GraspNet。`height` 可以先固定为 `0.02`，dump 时再补上。
+这里把问题场景固定为使用 Franka 平行夹爪。`width` 作为真实要执行的夹爪开口宽度，进入 sampler / evaluator / refiner / policy 的统一内部表示；`depth/height` 仍然作为标签属性保存，供 dump、可视化和 GraspNetAPI 评估使用，但不作为网络直接预测目标。`height` 可以先固定为 `0.02`，`depth` 在 dump 时按最近邻 GT。
 
 验收标准：
 
 ```text
 1. local grasp 转回 camera frame 后，与 API 原始 grasp 可视化重合
-2. width/depth 标签与原始 API 一致，并能在 dump 时正确带回
+2. width/depth/height 标签与原始 API 一致，并能在 dump 时正确带回
 3. 每个 object 至少能找到若干 positive grasps
 4. 空 grasp object 会被跳过并记录日志
 ```
@@ -773,8 +775,8 @@ grasp6d_real/dataset/cvae_sampler_dataset.py
 ```python
 {
   "points": FloatTensor [N, 3],
-  "grasp": FloatTensor [9],
-  "all_grasps": FloatTensor [M, 9],
+  "grasp": FloatTensor [10],
+  "all_grasps": FloatTensor [M, 10],
   "grasp_width": FloatTensor [],
   "grasp_depth": FloatTensor [],
   "scene_id": int,
@@ -806,7 +808,7 @@ grasp6d_real/dataset/evaluator_dataset.py
 ```python
 {
   "points": FloatTensor [N, 3],
-  "grasp": FloatTensor [9],
+  "grasp": FloatTensor [10],
   "label": FloatTensor [],       # 1 positive, 0 negative
   "quality": FloatTensor [],     # optional
 }
@@ -831,7 +833,7 @@ grasp6d_real/dataset/evaluator_dataset.py
 
 ```text
 1. batch 里 points: [B, 1024, 3]
-2. sampler batch 里 grasp: [B, 9]
+2. sampler batch 里 grasp: [B, 10]
 3. evaluator batch 正负样本比例正确
 4. 单 batch 可视化正负 grasp 有明显差异
 ```
@@ -876,7 +878,7 @@ class CVAEGraspSampler(nn.Module):
         self,
         point_encoder: nn.Module,
         pc_feat_dim: int = 512,
-        grasp_dim: int = 9,
+        grasp_dim: int = 10,
         latent_dim: int = 2,
     ):
         ...
@@ -886,13 +888,13 @@ class CVAEGraspSampler(nn.Module):
 
 ```text
 Recognition / posterior:
-  q(z | point_cloud, grasp_pose)
+  q(z | point_cloud, grasp_pose, width)
 
 Prior:
   p(z) = N(0, I)
 
 Generator / decoder:
-  p(grasp_pose | point_cloud, z)
+  p(grasp_pose, width | point_cloud, z)
 ```
 
 如果写成张量形式，可以理解为：
@@ -900,8 +902,8 @@ Generator / decoder:
 ```text
 posterior input:
   points: [B, N, 3]
-  grasp:  [B, 9] -> tile -> [B, N, 9]
-  concat -> [B, N, 12]
+  grasp:  [B, 10] -> tile -> [B, N, 10]
+  concat -> [B, N, 13]
 
 decoder input:
   points: [B, N, 3]
@@ -913,7 +915,7 @@ decoder input:
 
 ```python
 {
-  "grasp_pred": [B, 9],
+  "grasp_pred": [B, 10],
   "grasp_confidence": [B, 1],   # optional, closer to the original implementation
   "mu": [B, latent_dim],
   "logvar": [B, latent_dim],
@@ -958,12 +960,15 @@ L_rot = geodesic_distance(R_pred, R_gt)
 ```text
 L_total = L_recon + beta_kl * L_kl
 
-更接近原始 6-DOF GraspNet 的做法：
+更接近原始 6-DOF GraspNet、同时适配 Franka 的做法：
 先把预测 grasp 和 GT grasp 都转换成 gripper control points，
+这里 control points 的构造显式依赖 `translation + rotation + width`，
 再在 control points 上做重建损失。
 
 L_recon = lambda_cp * L_control_point
 ```
+
+注意：`width` 不单独再加一个 `L_width` 回归项；它通过 control points 几何进入 `L_control_point`。也就是说，只有当预测的 `width` 与位姿一起生成出的 Franka gripper 几何更接近 GT 时，loss 才会下降。
 
 配置：
 
@@ -971,6 +976,7 @@ L_recon = lambda_cp * L_control_point
 loss:
   control_point_weight: 1.0
   kl_weight: 0.01
+  control_point_gripper: franka
 ```
 
 这里不要引入 `min-of-K reconstruction` 作为第一版核心训练目标。原始 6-DOF GraspNet 是训练单样本条件生成器，推理时再从先验中多次采样并交给 evaluator 排序。文档里如果把训练直接改成 `K` 个输出再做 `min-of-K`，已经不是同一个方法了。
@@ -987,7 +993,7 @@ decoder 重建该 grasp
 
 ```text
 从 N(0, I) 采样多个 z
-decoder 生成多组 grasp pose
+decoder 生成多组 grasp pose + width
 evaluator 打分并排序
 ```
 
@@ -1086,7 +1092,7 @@ object points [B,N,3]
 → quality_logit
 ```
 
-也就是说，evaluator 更接近原始 6-DOF GraspNet：不是单独编码一个 9D grasp 向量再和点云特征拼接，而是先根据候选 grasp 位姿生成 gripper point cloud，把“物体点云 + 夹爪点云”合并后统一判别。这样与后续 gradient refinement 也更一致。
+也就是说，evaluator 更接近原始 6-DOF GraspNet：不是单独编码一个 `10D` grasp 向量再和点云特征拼接，而是先根据候选 grasp 的 `pose + width` 生成 Franka gripper point cloud，把“物体点云 + 夹爪点云”合并后统一判别。这样 `width` 会直接影响 evaluator 看到的 closing region / finger spacing 几何，也与后续 gradient refinement 更一致。
 
 类名：
 
@@ -1115,6 +1121,14 @@ score regression 到 GraspNet score
 ```
 
 第一版不要做太复杂，只做二分类。
+
+实现要求补充：
+
+```text
+1. evaluator 输入 grasp 的内部表示为 [t, rot6d, width]
+2. gripper point cloud / control points 的几何必须使用预测 width 展开
+3. depth/height 不作为 evaluator 输入中的可学习自由度，按 Franka 等效常量处理
+```
 
 训练命令：
 
@@ -1172,6 +1186,7 @@ class GradientGraspRefiner:
 ```text
 1. rotation_6d 重新归一化
 2. translation clamp 到 crop radius 范围
+3. width clamp 到 Franka 合法开口范围
 ```
 
 配置：
@@ -1184,6 +1199,7 @@ refiner:
   step_size: 0.005
   clamp:
     translation_radius: 0.2
+    width_range: [0.0, 0.08]
 ```
 
 验收标准：
@@ -1192,7 +1208,8 @@ refiner:
 1. refinement 后 evaluator score 上升
 2. grasp 不应整体漂离物体
 3. rotation 不产生 NaN
-4. 可视化 refinement 前/后
+4. width 不越界且不会塌到非法值
+5. 可视化 refinement 前/后
 ```
 
 ------
@@ -1235,10 +1252,10 @@ object crop
 → NMS
 ```
 
-模型内部输出 9D：
+模型内部输出 10D：
 
 ```text
-[t, rot6d]
+[t, rot6d, width]
 ```
 
 转 GraspNetAPI 17D：
@@ -1247,16 +1264,17 @@ object crop
 [score, width, height, depth, R(9), t(3), object_id]
 ```
 
-其中 `width/depth/height` 不由 sampler 预测，而是在生成出的 6-DOF pose 上做一次后处理补回。第一版建议：
+其中 `width` 由 sampler 直接预测；`depth/height` 不由 sampler 预测，而是在生成出的 `pose + width` 上做一次后处理补回。第一版建议：
 
 ```text
 对同一 object 的 GT grasp 集合
-按 pose distance / control-point distance 找最近邻 GT grasp
-继承该 GT 的 width、depth
+按 pose + width 对应的 control-point distance 找最近邻 GT grasp
+保留模型预测 width
+继承该 GT 的 depth
 height 固定 0.02
 ```
 
-这样既不把网络改成联合回归，也比“直接继承某个采样候选的 width/depth”更自洽，因为推理时 sampler 生成的是新的 pose 样本。
+这样既保留了 Franka 执行真正需要的 width 输出，又不把 `depth/height` 误当成机器人控制量联合学习；同时最近邻匹配仍然能保证 dump 回 GraspNetAPI 时几何参数自洽。
 
 官方 GraspGroup 正是这种包含 score、width、height、depth、rotation、translation、object_id 的结构。([GraspnetAPI](https://graspnetapi.readthedocs.io/en/latest/grasp_format.html?utm_source=chatgpt.com))
 

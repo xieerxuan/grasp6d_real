@@ -11,6 +11,8 @@ from grasp6d_real.model.representation.grasp_repr import (
     grasp_17d_to_grasp_repr_np,
     grasp_repr_to_control_points,
     grasp_repr_to_control_points_np,
+    grasp_repr_with_width_to_control_points,
+    grasp_repr_with_width_to_control_points_np,
     grasp_repr_to_grasp17d_np,
     match_grasp_attributes_by_control_points,
     rotation_translation_to_grasp_repr_np,
@@ -74,6 +76,27 @@ def test_grasp_repr_and_grasp17d_produce_same_control_points() -> None:
     cp_repr_torch = grasp_repr_to_control_points(grasp_repr_torch, width=0.06, depth=0.025, height=0.018)
     cp_17d_torch = grasp_17d_to_control_points(grasp_17d_torch)
     assert torch.allclose(cp_repr_torch, cp_17d_torch, atol=1.0e-6)
+
+
+def test_grasp_repr_with_width_control_points_use_width_from_representation() -> None:
+    rotation = np.eye(3, dtype=np.float32)
+    translation = np.array([0.0, 0.0, 0.0], dtype=np.float32)
+    pose_only = rotation_translation_to_grasp_repr_np(rotation, translation)
+    narrow = np.concatenate([pose_only, np.array([0.04], dtype=np.float32)], axis=0)
+    wide = np.concatenate([pose_only, np.array([0.08], dtype=np.float32)], axis=0)
+
+    narrow_cp = grasp_repr_with_width_to_control_points_np(narrow, depth=0.03, height=DEFAULT_GRIPPER_HEIGHT)
+    wide_cp = grasp_repr_with_width_to_control_points_np(wide, depth=0.03, height=DEFAULT_GRIPPER_HEIGHT)
+
+    np.testing.assert_allclose(narrow_cp[3] - narrow_cp[4], np.array([0.0, -0.04, 0.0], dtype=np.float32), atol=1.0e-6)
+    np.testing.assert_allclose(wide_cp[3] - wide_cp[4], np.array([0.0, -0.08, 0.0], dtype=np.float32), atol=1.0e-6)
+
+    narrow_torch = torch.from_numpy(narrow)
+    wide_torch = torch.from_numpy(wide)
+    narrow_cp_torch = grasp_repr_with_width_to_control_points(narrow_torch, depth=0.03, height=DEFAULT_GRIPPER_HEIGHT)
+    wide_cp_torch = grasp_repr_with_width_to_control_points(wide_torch, depth=0.03, height=DEFAULT_GRIPPER_HEIGHT)
+    assert torch.allclose(narrow_cp_torch[3] - narrow_cp_torch[4], torch.tensor([0.0, -0.04, 0.0]), atol=1.0e-6)
+    assert torch.allclose(wide_cp_torch[3] - wide_cp_torch[4], torch.tensor([0.0, -0.08, 0.0]), atol=1.0e-6)
 
 
 def test_control_points_follow_pose_transform_and_distance() -> None:

@@ -96,22 +96,52 @@ class ProcessedObjectDatasetBase(Dataset):
         state &= (1 << 63) - 1
         return np.random.default_rng(state)
 
+    @staticmethod
+    def _compose_grasps_with_width(grasps: np.ndarray, widths: np.ndarray) -> np.ndarray:
+        grasp_array = np.asarray(grasps, dtype=np.float32)
+        width_array = np.asarray(widths, dtype=np.float32)
+        if grasp_array.ndim != 2:
+            raise ValueError(f"grasps must have shape [M, D], got {grasp_array.shape}")
+        if width_array.shape != (grasp_array.shape[0],):
+            raise ValueError(
+                f"grasp_widths shape mismatch: expected {(grasp_array.shape[0],)}, got {width_array.shape}"
+            )
+        if grasp_array.shape[1] == 10:
+            output = grasp_array.astype(np.float32, copy=True)
+            output[:, 9] = width_array
+            return output
+        if grasp_array.shape[1] != 9:
+            raise ValueError(f"unsupported grasp representation dimension {grasp_array.shape[1]}")
+        return np.concatenate([grasp_array, width_array[:, None]], axis=1).astype(np.float32, copy=False)
+
     def _load_object_sample(
         self,
         index: int,
-    ) -> tuple[ProcessedSampleRecord, dict[str, Any], np.ndarray, np.ndarray, np.ndarray]:
+    ) -> tuple[ProcessedSampleRecord, dict[str, Any], np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         record = self.records[index]
         sample = self.reader.load_sample(record)
         points = np.asarray(sample["points_local"], dtype=np.float32)
-        grasps = np.asarray(sample["grasps_local"], dtype=np.float32)
+        grasps_local = np.asarray(sample["grasps_local"], dtype=np.float32)
+        widths = np.asarray(sample["grasp_widths"], dtype=np.float32)
+        depths = np.asarray(sample["grasp_depths"], dtype=np.float32)
+        heights = np.asarray(sample["grasp_heights"], dtype=np.float32)
         scores = np.asarray(sample["grasp_scores"], dtype=np.float32)
         if points.shape != (int(self.meta["num_points"]), 3):
             raise ValueError(f"points_local shape mismatch for {record.sample_id}: got {points.shape}")
-        if grasps.ndim != 2 or grasps.shape[1] != int(self.meta["grasp_repr_dim"]):
-            raise ValueError(f"grasps_local shape mismatch for {record.sample_id}: got {grasps.shape}")
-        if scores.shape != (grasps.shape[0],):
+        if grasps_local.ndim != 2:
+            raise ValueError(f"grasps_local shape mismatch for {record.sample_id}: got {grasps_local.shape}")
+        if grasps_local.shape[1] not in (int(self.meta["grasp_repr_dim"]), 10):
+            raise ValueError(f"grasps_local shape mismatch for {record.sample_id}: got {grasps_local.shape}")
+        if widths.shape != (grasps_local.shape[0],):
+            raise ValueError(f"grasp_widths shape mismatch for {record.sample_id}: got {widths.shape}")
+        if depths.shape != (grasps_local.shape[0],):
+            raise ValueError(f"grasp_depths shape mismatch for {record.sample_id}: got {depths.shape}")
+        if heights.shape != (grasps_local.shape[0],):
+            raise ValueError(f"grasp_heights shape mismatch for {record.sample_id}: got {heights.shape}")
+        if scores.shape != (grasps_local.shape[0],):
             raise ValueError(f"grasp_scores shape mismatch for {record.sample_id}: got {scores.shape}")
-        return record, sample, points, grasps, scores
+        grasps = self._compose_grasps_with_width(grasps_local, widths)
+        return record, sample, points, grasps, scores, widths, depths, heights
 
     @staticmethod
     def _to_tensor(array: np.ndarray, *, dtype: torch.dtype = torch.float32) -> torch.Tensor:

@@ -36,6 +36,11 @@ def _validate_grasp_repr_shape(shape: tuple[int, ...]) -> None:
         raise ValueError(f"grasp representation must have shape [..., 9], got {shape}")
 
 
+def _validate_grasp_repr_with_width_shape(shape: tuple[int, ...]) -> None:
+    if shape[-1] != 10:
+        raise ValueError(f"grasp representation with width must have shape [..., 10], got {shape}")
+
+
 def _validate_grasp_17d_shape(shape: tuple[int, ...]) -> None:
     if shape[-1] != 17:
         raise ValueError(f"grasp 17d representation must have shape [..., 17], got {shape}")
@@ -206,6 +211,41 @@ def grasp_repr_to_control_points(
         rotation=rotation,
         translation=translation,
         width=width,
+        depth=depth,
+        height=height,
+        config=config,
+    )
+
+
+def grasp_repr_with_width_to_control_points_np(
+    grasp_repr: np.ndarray,
+    *,
+    depth: float | np.ndarray,
+    height: float | np.ndarray = DEFAULT_GRIPPER_HEIGHT,
+    config: ParallelJawGripperConfig | None = None,
+) -> np.ndarray:
+    grasp_array = np.asarray(grasp_repr, dtype=np.float32)
+    _validate_grasp_repr_with_width_shape(grasp_array.shape)
+    return grasp_repr_to_control_points_np(
+        grasp_array[..., :9],
+        width=grasp_array[..., 9],
+        depth=depth,
+        height=height,
+        config=config,
+    )
+
+
+def grasp_repr_with_width_to_control_points(
+    grasp_repr: torch.Tensor,
+    *,
+    depth: float | torch.Tensor,
+    height: float | torch.Tensor = DEFAULT_GRIPPER_HEIGHT,
+    config: ParallelJawGripperConfig | None = None,
+) -> torch.Tensor:
+    _validate_grasp_repr_with_width_shape(tuple(grasp_repr.shape))
+    return grasp_repr_to_control_points(
+        grasp_repr[..., :9],
+        width=grasp_repr[..., 9],
         depth=depth,
         height=height,
         config=config,
@@ -484,6 +524,8 @@ __all__ = [
     "grasp_17d_to_grasp_repr_np",
     "grasp_repr_to_control_points",
     "grasp_repr_to_control_points_np",
+    "grasp_repr_with_width_to_control_points",
+    "grasp_repr_with_width_to_control_points_np",
     "grasp_repr_to_grasp17d_np",
     "grasp_repr_to_rotation_translation",
     "grasp_repr_to_rotation_translation_np",

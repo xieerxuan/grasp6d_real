@@ -26,14 +26,18 @@ def test_cvae_sampler_dataset_returns_expected_shapes() -> None:
 
     sample = dataset[0]
     assert tuple(sample["points"].shape) == (1024, 3)
-    assert tuple(sample["grasp"].shape) == (9,)
+    assert tuple(sample["grasp"].shape) == (10,)
+    assert sample["grasp_width"].ndim == 0
+    assert sample["grasp_depth"].ndim == 0
+    assert sample["grasp_height"].ndim == 0
     assert sample["quality"].ndim == 0
 
     loader = DataLoader(dataset, batch_size=4, shuffle=False, collate_fn=grasp_batch_collate)
     batch = next(iter(loader))
 
     assert tuple(batch["points"].shape) == (4, 1024, 3)
-    assert tuple(batch["grasp"].shape) == (4, 9)
+    assert tuple(batch["grasp"].shape) == (4, 10)
+    assert tuple(batch["grasp_width"].shape) == (4,)
     assert tuple(batch["quality"].shape) == (4,)
 
 
@@ -51,8 +55,9 @@ def test_evaluator_dataset_returns_balanced_positive_negative_samples() -> None:
     batch = next(iter(loader))
 
     assert tuple(batch["points"].shape) == (32, 1024, 3)
-    assert tuple(batch["grasp"].shape) == (32, 9)
+    assert tuple(batch["grasp"].shape) == (32, 10)
     assert tuple(batch["label"].shape) == (32,)
+    assert tuple(batch["grasp_width"].shape) == (32,)
 
     num_negative = int((batch["label"] == 0).sum().item())
     num_positive = int((batch["label"] == 1).sum().item())
@@ -74,13 +79,14 @@ def test_evaluator_negative_grasps_differ_from_positive_reference() -> None:
     sample = dataset[0]
     assert sample["is_negative"] is True
     assert sample["negative_kind"] == "hard"
-    assert tuple(sample["grasp"].shape) == (9,)
-    assert tuple(sample["positive_grasp"].shape) == (9,)
+    assert tuple(sample["grasp"].shape) == (10,)
+    assert tuple(sample["positive_grasp"].shape) == (10,)
 
     diff = torch.norm(sample["grasp"] - sample["positive_grasp"], p=2).item()
     translation_diff = torch.norm(sample["grasp"][:3] - sample["positive_grasp"][:3], p=2).item()
     assert diff > 1.0e-4
     assert translation_diff >= dataset.min_negative_translation - 1.0e-6
+    assert torch.allclose(sample["grasp"][9:], sample["positive_grasp"][9:], atol=1.0e-6)
 
 
 def test_sampler_dataset_transform_rotates_points_and_grasp_consistently() -> None:
@@ -114,6 +120,7 @@ def test_sampler_dataset_transform_rotates_points_and_grasp_consistently() -> No
 
     assert torch.allclose(rotated["points"], expected_points, atol=1.0e-5)
     assert torch.allclose(rotated["grasp"][:3], expected_translation, atol=1.0e-5)
+    assert torch.allclose(rotated["grasp"][9:], base["grasp"][9:], atol=1.0e-6)
     assert torch.allclose(
         torch.linalg.norm(rotated["points"], dim=-1),
         torch.linalg.norm(base["points"], dim=-1),
@@ -126,13 +133,13 @@ def test_grasp_batch_collate_keeps_variable_length_tensors_as_lists() -> None:
         {
             "sample_id": "a",
             "points": torch.zeros(4, 3),
-            "grasps": torch.zeros(2, 9),
+            "grasps": torch.zeros(2, 10),
             "is_negative": False,
         },
         {
             "sample_id": "b",
             "points": torch.ones(4, 3),
-            "grasps": torch.ones(3, 9),
+            "grasps": torch.ones(3, 10),
             "is_negative": True,
         },
     ]
@@ -142,7 +149,7 @@ def test_grasp_batch_collate_keeps_variable_length_tensors_as_lists() -> None:
     assert tuple(collated["points"].shape) == (2, 4, 3)
     assert isinstance(collated["grasps"], list)
     assert len(collated["grasps"]) == 2
-    assert tuple(collated["grasps"][0].shape) == (2, 9)
-    assert tuple(collated["grasps"][1].shape) == (3, 9)
+    assert tuple(collated["grasps"][0].shape) == (2, 10)
+    assert tuple(collated["grasps"][1].shape) == (3, 10)
     assert collated["sample_id"] == ["a", "b"]
     assert torch.equal(collated["is_negative"], torch.tensor([False, True]))

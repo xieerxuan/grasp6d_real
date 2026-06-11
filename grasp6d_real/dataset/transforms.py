@@ -22,6 +22,8 @@ def _clone_sample(sample: Sample) -> Sample:
 
 
 def _rotate_grasps(grasps: torch.Tensor, rotation: torch.Tensor) -> torch.Tensor:
+    if grasps.shape[-1] < 9:
+        raise ValueError(f"grasps must have shape [..., D>=9], got {tuple(grasps.shape)}")
     output = grasps.clone()
     output[..., 0:3] = torch.matmul(grasps[..., 0:3], rotation.T)
     grasp_rotation = rotation_6d_to_matrix(grasps[..., 3:9])
@@ -81,7 +83,7 @@ class RandomYawRotation:
         rotation = _yaw_rotation_matrix(angle, device=points.device, dtype=points.dtype)
         output["points"] = torch.matmul(points, rotation.T)
 
-        for key in ("grasp", "grasps", "positive_grasp"):
+        for key in ("grasp", "grasps", "all_grasps", "positive_grasp"):
             value = output.get(key)
             if torch.is_tensor(value):
                 output[key] = _rotate_grasps(value, rotation)

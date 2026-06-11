@@ -43,7 +43,7 @@ class CVAESamplerDataset(ProcessedObjectDatasetBase):
         return len(self.records)
 
     def __getitem__(self, index: int) -> dict[str, Any]:
-        record, _sample, points, grasps, scores = self._load_object_sample(index)
+        record, _sample, points, grasps, scores, widths, depths, heights = self._load_object_sample(index)
         rng = self._rng_for_index(index, salt=17)
         grasp_index = int(rng.integers(0, grasps.shape[0]))
 
@@ -52,10 +52,18 @@ class CVAESamplerDataset(ProcessedObjectDatasetBase):
             "points": self._to_tensor(points),
             "grasp": self._to_tensor(grasps[grasp_index]),
             "grasp_index": grasp_index,
+            "grasp_width": torch.tensor(float(widths[grasp_index]), dtype=torch.float32),
+            "grasp_depth": torch.tensor(float(depths[grasp_index]), dtype=torch.float32),
+            "grasp_height": torch.tensor(float(heights[grasp_index]), dtype=torch.float32),
             "quality": torch.tensor(float(scores[grasp_index]), dtype=torch.float32),
         }
         if self.return_all_grasps:
-            output["grasps"] = self._to_tensor(grasps)
+            all_grasps = self._to_tensor(grasps)
+            output["all_grasps"] = all_grasps
+            output["grasps"] = all_grasps
+            output["grasp_widths"] = self._to_tensor(widths)
+            output["grasp_depths"] = self._to_tensor(depths)
+            output["grasp_heights"] = self._to_tensor(heights)
             output["qualities"] = self._to_tensor(scores)
         if self.transform is not None:
             output = self.transform(output)
