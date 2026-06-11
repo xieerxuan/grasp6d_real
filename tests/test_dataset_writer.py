@@ -7,7 +7,11 @@ from pathlib import Path
 import numpy as np
 
 from grasp6d_real.graspnet.dataset_writer import (
+    GRASP_REPR_FIELD_NAMES,
     ProcessedShardReader,
+    PROCESSED_INDEX_FIELD_NAMES,
+    PROCESSED_SHARD_OPTIONAL_KEYS,
+    PROCESSED_SHARD_REQUIRED_KEYS,
     PreprocessConfig,
     load_frame_records,
     load_processed_index,
@@ -43,12 +47,22 @@ def test_preprocess_graspnet_dataset_writes_readable_shards(tmp_path: Path) -> N
 
     meta = load_processed_meta(meta_path)
     assert meta["camera"] == "realsense"
+    assert meta["depth_scale"] == 1000.0
+    assert meta["grasp_repr"] == "translation_rotation_6d"
     assert meta["num_points"] == 1024
     assert meta["num_samples"] == len(records)
+    assert meta["num_shards"] == 1
+    assert meta["grasp_repr_dim"] == 9
+    assert meta["grasp_repr_fields"] == list(GRASP_REPR_FIELD_NAMES)
+    assert meta["index_schema"]["record_fields"] == list(PROCESSED_INDEX_FIELD_NAMES)
+    assert meta["shard_schema"]["required_keys"] == list(PROCESSED_SHARD_REQUIRED_KEYS)
+    assert meta["shard_schema"]["optional_keys"] == list(PROCESSED_SHARD_OPTIONAL_KEYS)
+    assert meta["compatibility"]["index_sample_locator"] == ["shard_path", "sample_offset"]
 
     index_records = load_processed_index(index_path)
     assert len(index_records) == len(records)
     assert index_records[0].scene_id == frame_records[0].scene_id
+    assert set(index_records[0].__dict__.keys()) == set(PROCESSED_INDEX_FIELD_NAMES)
 
     reader = ProcessedShardReader(config.output_root)
     sample = reader.load_sample(index_records[0])
@@ -59,6 +73,45 @@ def test_preprocess_graspnet_dataset_writes_readable_shards(tmp_path: Path) -> N
     assert np.asarray(sample["grasps_raw_17d"], dtype=np.float32).shape[1] == 17
     assert np.asarray(sample["T_local_to_cam"], dtype=np.float32).shape == (4, 4)
     assert np.asarray(sample["center_cam"], dtype=np.float32).shape == (3,)
+    assert set(PROCESSED_SHARD_REQUIRED_KEYS).issubset(sample.keys())
+    assert set(PROCESSED_SHARD_OPTIONAL_KEYS).issubset(sample.keys())
+
+
+def test_preprocess_graspnet_dataset_meta_tracks_current_artifact_contract(tmp_path: Path) -> None:
+    original = load_frame_records("data/index/graspnet_realsense_frames.jsonl")[0]
+    frame_records = [replace(original, object_ids=original.object_ids[:3], num_objects=min(3, original.num_objects))]
+
+    output_root = tmp_path / "graspnet_pointcloud_contract"
+    config = PreprocessConfig(
+        dataset_root="data/graspnet_raw",
+        index_path="data/index/graspnet_realsense_frames.jsonl",
+        output_root=str(output_root),
+        shard_size=2,
+        random_seed=31,
+    )
+
+    meta_path, index_path, records = preprocess_graspnet_dataset(
+        config,
+        load_frame_fn=load_rgbd_frame,
+        frame_records=frame_records,
+    )
+
+    assert len(records) >= 1
+
+    meta = load_processed_meta(meta_path)
+    index_records = load_processed_index(index_path)
+    assert meta["camera"] == "realsense"
+    assert meta["depth_scale"] == 1000.0
+    assert meta["num_points"] == 1024
+    assert meta["grasp_repr"] == "translation_rotation_6d"
+    assert meta["num_samples"] == len(records) == len(index_records)
+    assert meta["num_shards"] == len(list((output_root / "shards").glob("shard_*.npz")))
+
+    for record in index_records:
+        assert record.camera == meta["camera"]
+        assert record.num_points == meta["num_points"]
+        assert record.factor_depth == meta["depth_scale"]
+        assert record.shard_path.startswith("shards/shard_")
 
 
 def test_preprocess_graspnet_dataset_parallel_writes_readable_shards(tmp_path: Path) -> None:

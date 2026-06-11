@@ -43,11 +43,11 @@
 | T11 | DONE | 实现点云清洗与固定点数采样 | T08 | `grasp6d_real/common/pointcloud.py` | 输出点数固定，不会将主体裁空 |
 | T12 | DONE | 建立单样本调试脚本 | T09, T11 | `debug_single_sample.py` | 可一键查看 crop、GT grasp、变换结果 |
 | T13 | DONE | 实现预处理训练数据写盘 | T10, T11, T12 | `grasp6d_real/graspnet/dataset_writer.py`、`preprocess_graspnet.py` | 随机抽查 100 个预处理 sample 不报错，数据落在 `data/graspnet_pointcloud/` |
-| T14 | TODO | 基于现有预处理产物收口 metadata、索引与版本说明 | T13 | 当前 `data/graspnet_pointcloud/` 的 `meta.json`、`index.jsonl`、shard 约定与兼容说明 | 能基于现有产物明确追踪 camera、depth_scale、num_points、grasp_repr |
-| T15 | TODO | 实现 CVAE sampler dataset | T13 | `grasp6d_real/dataset/cvae_sampler_dataset.py` | 单 batch `points` 为 `[B, 1024, 3]`，`grasp` 为 `[B, 9]` |
-| T16 | TODO | 实现 evaluator dataset 与负样本采样 | T13 | `grasp6d_real/dataset/evaluator_dataset.py` | 正负样本比例正确，负样本可视化合理 |
-| T17 | TODO | 实现数据增强、collate、基础 transforms | T15 | `collate.py`、`transforms.py` | dataloader 稳定，batch 组装无 shape 错误 |
-| T18 | TODO | 实现 `rotation_6d` 表示与变换工具 | T01 | `grasp6d_real/model/representation/rotation_6d.py` | `rot6d -> R` 数值稳定，无 NaN |
+| T14 | DONE | 基于现有预处理产物收口 metadata、索引与版本说明 | T13 | 当前 `data/graspnet_pointcloud/` 的 `meta.json`、`index.jsonl`、shard 约定与兼容说明 | 能基于现有产物明确追踪 camera、depth_scale、num_points、grasp_repr |
+| T15 | DONE | 实现 CVAE sampler dataset | T13 | `grasp6d_real/dataset/cvae_sampler_dataset.py` | 单 batch `points` 为 `[B, 1024, 3]`，`grasp` 为 `[B, 9]` |
+| T16 | DONE | 实现 evaluator dataset 与负样本采样 | T13 | `grasp6d_real/dataset/evaluator_dataset.py` | 正负样本比例正确，负样本可视化合理 |
+| T17 | DONE | 实现数据增强、collate、基础 transforms | T15, T16 | `collate.py`、`transforms.py` | dataloader 稳定，batch 组装无 shape 错误 |
+| T18 | DONE | 实现 `rotation_6d` 表示与变换工具 | T01 | `grasp6d_real/model/representation/rotation_6d.py` | `rot6d -> R` 数值稳定，无 NaN |
 | T19 | TODO | 实现 PointNet encoder baseline | T15 | `grasp6d_real/model/encoder/pointnet_encoder.py` | 可用于 overfit，后续可替换 backbone |
 | T20 | TODO | 实现 grasp 表示与 control points 工具 | T18 | `grasp_repr.py` | GT 与预测 grasp 可统一转成 control points |
 | T21 | TODO | 实现 CVAE sampler 网络 | T18, T19, T20 | `cvae_sampler.py`、`cvae_decoder.py` | 输出 `grasp_pred`、`mu`、`logvar`，前向可跑通 |

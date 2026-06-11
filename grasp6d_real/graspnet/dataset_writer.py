@@ -29,6 +29,63 @@ from grasp6d_real.graspnet.object_crop import ObjectCrop, crop_object_from_frame
 LOGGER = get_logger(__name__)
 
 DATASET_FORMAT_VERSION = 1
+PROCESSED_INDEX_FIELD_NAMES = (
+    "sample_id",
+    "shard_id",
+    "shard_path",
+    "sample_offset",
+    "scene_id",
+    "frame_id",
+    "ann_id",
+    "camera",
+    "object_id",
+    "num_points",
+    "num_grasps",
+    "valid_point_count",
+    "num_points_after_workspace",
+    "num_points_after_outlier",
+    "center_cam",
+    "radius",
+    "factor_depth",
+)
+PROCESSED_SHARD_REQUIRED_KEYS = (
+    "sample_id",
+    "scene_id",
+    "frame_id",
+    "ann_id",
+    "camera",
+    "object_id",
+    "factor_depth",
+    "points_local",
+    "grasps_local",
+    "grasp_widths",
+    "grasp_depths",
+    "grasp_heights",
+    "grasp_scores",
+    "grasps_raw_17d",
+    "T_local_to_cam",
+    "T_cam_to_local",
+    "center_cam",
+    "radius",
+    "valid_point_count",
+    "num_points_after_workspace",
+    "num_points_after_outlier",
+)
+PROCESSED_SHARD_OPTIONAL_KEYS = (
+    "points_cam",
+    "colors",
+)
+GRASP_REPR_FIELD_NAMES = (
+    "tx",
+    "ty",
+    "tz",
+    "rot6d_x1",
+    "rot6d_y1",
+    "rot6d_z1",
+    "rot6d_x2",
+    "rot6d_y2",
+    "rot6d_z2",
+)
 
 
 @dataclass(frozen=True)
@@ -453,28 +510,64 @@ def write_processed_meta(output_root: str | Path, meta: dict[str, Any]) -> Path:
     return meta_path
 
 
-def build_processed_meta(config: PreprocessConfig, *, num_frames: int, num_samples: int) -> dict[str, Any]:
+def build_processed_meta(
+    config: PreprocessConfig,
+    *,
+    num_frames: int,
+    num_samples: int,
+    num_shards: int,
+) -> dict[str, Any]:
     return {
         "camera": config.camera,
+        "compatibility": {
+            "all_samples_match_meta_camera": True,
+            "backward_compatible_versions": [DATASET_FORMAT_VERSION],
+            "camera_field": "meta.camera",
+            "depth_scale_field": "meta.depth_scale",
+            "grasp_repr_field": "meta.grasp_repr",
+            "index_sample_locator": ["shard_path", "sample_offset"],
+            "num_points_field": "meta.num_points",
+            "per_sample_depth_scale_field": "index.factor_depth / shard.factor_depth",
+            "sample_id_pattern": "scene_XXXX_YYYY_object_ZZZ",
+        },
+        "created_by": "grasp6d_real.scripts.preprocess_graspnet",
         "dataset_format_version": DATASET_FORMAT_VERSION,
         "dataset_root": str(resolve_path(config.dataset_root)),
         "depth_scale": 1000.0,
+        "frames_per_task": int(config.frames_per_task),
         "num_frames": int(num_frames),
         "num_points": int(config.num_points),
         "num_samples": int(num_samples),
+        "num_shards": int(num_shards),
         "fric_coef_thresh": float(config.fric_coef_thresh),
+        "grasp_repr": config.grasp_repr,
+        "grasp_repr_dim": len(GRASP_REPR_FIELD_NAMES),
+        "grasp_repr_fields": list(GRASP_REPR_FIELD_NAMES),
+        "grasp_repr_rotation_slice": [3, 9],
+        "grasp_repr_translation_slice": [0, 3],
+        "local_frame": config.local_frame,
+        "include_colors": bool(config.include_colors),
+        "include_points_cam": bool(config.include_points_cam),
+        "index_schema": {
+            "path": "index.jsonl",
+            "record_fields": list(PROCESSED_INDEX_FIELD_NAMES),
+            "record_type": "ProcessedSampleRecord",
+            "sample_locator_fields": ["shard_path", "sample_offset"],
+        },
+        "metadata_complete": True,
+        "num_workers": int(config.num_workers),
         "outlier_method": config.outlier_method,
         "outlier_nb_neighbors": int(config.outlier_nb_neighbors),
         "outlier_std_ratio": float(config.outlier_std_ratio),
-        "grasp_repr": config.grasp_repr,
-        "local_frame": config.local_frame,
         "repeat_if_less": bool(config.repeat_if_less),
-        "include_points_cam": bool(config.include_points_cam),
-        "include_colors": bool(config.include_colors),
+        "shard_schema": {
+            "directory": "shards",
+            "file_extension": ".npz",
+            "file_pattern": "shard_{shard_id:06d}.npz",
+            "optional_keys": list(PROCESSED_SHARD_OPTIONAL_KEYS),
+            "required_keys": list(PROCESSED_SHARD_REQUIRED_KEYS),
+        },
         "shard_size": int(config.shard_size),
-        "num_workers": int(config.num_workers),
-        "frames_per_task": int(config.frames_per_task),
-        "created_by": "grasp6d_real.scripts.preprocess_graspnet",
     }
 
 
@@ -698,7 +791,12 @@ def preprocess_graspnet_dataset(
     if not records:
         all_records = existing_records
         index_path = write_jsonl(index_path, [asdict(record) for record in all_records])
-        meta = build_processed_meta(config, num_frames=0, num_samples=len(all_records))
+        meta = build_processed_meta(
+            config,
+            num_frames=0,
+            num_samples=len(all_records),
+            num_shards=len(_list_shard_files(output_root)),
+        )
         meta_path = write_processed_meta(output_root, meta)
         LOGGER.info("No new frame records to process.")
         return meta_path, index_path, all_records
@@ -759,7 +857,12 @@ def preprocess_graspnet_dataset(
         LOGGER.info("Wrote shard %06d with %d samples to %s", shard_id, len(shard_samples), shard_path)
 
     all_records = existing_records + written_records
-    meta = build_processed_meta(config, num_frames=len(records), num_samples=len(all_records))
+    meta = build_processed_meta(
+        config,
+        num_frames=len(records),
+        num_samples=len(all_records),
+        num_shards=len(_list_shard_files(output_root)),
+    )
     meta_path = write_processed_meta(output_root, meta)
     LOGGER.info("Wrote %d processed sample records to %s", len(all_records), index_path)
     LOGGER.info("Wrote preprocess metadata to %s", meta_path)
