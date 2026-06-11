@@ -48,8 +48,8 @@
 | T16 | DONE | 实现 evaluator dataset 与负样本采样 | T13 | `grasp6d_real/dataset/evaluator_dataset.py` | 正负样本比例正确，负样本可视化合理 |
 | T17 | DONE | 实现数据增强、collate、基础 transforms | T15, T16 | `collate.py`、`transforms.py` | dataloader 稳定，batch 组装无 shape 错误 |
 | T18 | DONE | 实现 `rotation_6d` 表示与变换工具 | T01 | `grasp6d_real/model/representation/rotation_6d.py` | `rot6d -> R` 数值稳定，无 NaN |
-| T19 | TODO | 实现 PointNet encoder baseline | T15 | `grasp6d_real/model/encoder/pointnet_encoder.py` | 可用于 overfit，后续可替换 backbone |
-| T20 | TODO | 实现 grasp 表示与 control points 工具 | T18 | `grasp_repr.py` | GT 与预测 grasp 可统一转成 control points |
+| T19 | DONE | 实现 PointNet encoder baseline | T15 | `grasp6d_real/model/encoder/pointnet_encoder.py` | 可用于 overfit，后续可替换 backbone |
+| T20 | DONE | 实现 grasp 表示与 control points 工具 | T18 | `grasp_repr.py` | GT 与预测 grasp 可统一转成 control points |
 | T21 | TODO | 实现 CVAE sampler 网络 | T18, T19, T20 | `cvae_sampler.py`、`cvae_decoder.py` | 输出 `grasp_pred`、`mu`、`logvar`，前向可跑通 |
 | T22 | TODO | 实现 CVAE loss | T21 | `cvae_loss.py` | 包含 control-point reconstruction 与 KL loss |
 | T23 | TODO | 实现 sampler 训练 workspace | T03, T15, T21, T22 | `train_cvae_sampler_workspace.py` | 支持 train/val/checkpoint/logging |

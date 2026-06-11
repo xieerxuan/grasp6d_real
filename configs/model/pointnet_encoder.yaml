@@ -1,3 +1,6 @@
 name: pointnet_encoder
-hidden_dims: [64, 128, 256]
-global_feature_dim: 512
+hidden_dims: [64, 64, 64, 128]
+global_feature_dim: 1024
+use_batch_norm: true
+enable_input_transform: true
+enable_feature_transform: true
