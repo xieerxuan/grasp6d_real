@@ -11,6 +11,15 @@ def test_train_config_can_instantiate_workspace() -> None:
     workspace = instantiate_workspace(cfg)
     assert workspace.__class__.__name__ == "TrainCVAESamplerWorkspace"
     assert cfg.dataset.camera == "realsense"
+    assert cfg.train.persistent_workers is True
+
+
+def test_evaluator_train_config_can_instantiate_workspace() -> None:
+    with initialize_config_dir(version_base=None, config_dir=str(config_root())):
+        cfg = compose(config_name="workspace/train_cvae_evaluator_workspace")
+    workspace = instantiate_workspace(cfg)
+    assert workspace.__class__.__name__ == "TrainCVAEEvaluatorWorkspace"
+    assert cfg.dataset.camera == "realsense"
 
 
 def test_visualization_config_can_instantiate_workspace() -> None:

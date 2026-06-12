@@ -25,6 +25,15 @@ class ProcessedObjectDatasetBase(Dataset):
     - `test`: keep scene_0025 - scene_0029
     """
 
+    OBJECT_SAMPLE_KEYS = (
+        "points_local",
+        "grasps_local",
+        "grasp_widths",
+        "grasp_depths",
+        "grasp_heights",
+        "grasp_scores",
+    )
+
     def __init__(
         self,
         *,
@@ -33,6 +42,7 @@ class ProcessedObjectDatasetBase(Dataset):
         camera: str | None = None,
         seed: int = 0,
         max_samples: int | None = None,
+        max_cached_shards: int | None = 2,
     ) -> None:
         root = resolve_path(processed_root)
         if root is None:
@@ -42,7 +52,7 @@ class ProcessedObjectDatasetBase(Dataset):
         self.split = str(split)
         self.seed = int(seed)
         self.camera = str(camera or self.meta.get("camera", "realsense"))
-        self.reader = ProcessedShardReader(root)
+        self.reader = ProcessedShardReader(root, max_cached_shards=max_cached_shards)
 
         records = load_processed_index(root / "index.jsonl")
         self.records = self._filter_records(records)
@@ -96,7 +106,7 @@ class ProcessedObjectDatasetBase(Dataset):
         index: int,
     ) -> tuple[ProcessedSampleRecord, dict[str, Any], np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         record = self.records[index]
-        sample = self.reader.load_sample(record)
+        sample = self.reader.load_sample(record, keys=self.OBJECT_SAMPLE_KEYS)
         points = np.asarray(sample["points_local"], dtype=np.float32)
         grasps_local = np.asarray(sample["grasps_local"], dtype=np.float32)
         widths = np.asarray(sample["grasp_widths"], dtype=np.float32)

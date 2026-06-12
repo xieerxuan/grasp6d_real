@@ -26,7 +26,7 @@ class CVAELoss(torch.nn.Module):
     def __init__(
         self,
         *,
-        kl_weight: float = 1.0,
+        kl_weight: float = 0.01,
         reconstruction_reduction: str = "mean",
         reconstruction_loss_type: str = "l1",
         smooth_l1_beta: float = 0.01,

@@ -1,0 +1,40 @@
+# @package _global_
+defaults:
+  - train_cvae_sampler_workspace
+  - _self_
+
+name: debug_overfit_cvae_sampler
+
+workspace:
+  device: cuda
+
+train:
+  batch_size: 4
+  num_workers: 0
+  max_epochs: 200
+  log_interval: 5
+  save_interval: 50
+  overfit: true
+  overfit_num_samples: 16
+  overfit_split: train
+
+optimizer:
+  lr: 1.0e-3
+  weight_decay: 0.0
+
+scheduler:
+  name: none
+
+loss:
+  kl_weight: 0.0
+
+model:
+  encoder:
+    hidden_dims: [32, 32, 64, 64]
+    global_feature_dim: 128
+    use_batch_norm: false
+    enable_input_transform: false
+    enable_feature_transform: false
+  latent_dim: 1
+  posterior_hidden_dims: [128, 64]
+  decoder_hidden_dims: [128, 64]

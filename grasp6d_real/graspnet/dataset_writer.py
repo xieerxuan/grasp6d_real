@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import json
 import multiprocessing as mp
+from collections import OrderedDict
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import asdict, dataclass, replace
@@ -610,24 +611,47 @@ def load_processed_index(path: str | Path) -> list[ProcessedSampleRecord]:
 
 
 class ProcessedShardReader:
-    def __init__(self, output_root: str | Path):
+    def __init__(self, output_root: str | Path, *, max_cached_shards: int | None = 2):
         root = resolve_path(output_root)
         assert root is not None
         self.output_root = root
-        self._cache: dict[Path, dict[str, np.ndarray]] = {}
+        self.max_cached_shards = max_cached_shards
+        self._cache: OrderedDict[Path, dict[str, np.ndarray]] = OrderedDict()
 
-    def load_sample(self, record: ProcessedSampleRecord | dict[str, Any]) -> dict[str, Any]:
+    def load_sample(
+        self,
+        record: ProcessedSampleRecord | dict[str, Any],
+        *,
+        keys: Iterable[str] | None = None,
+    ) -> dict[str, Any]:
         entry = record if isinstance(record, ProcessedSampleRecord) else ProcessedSampleRecord(**record)
         shard_path = self.output_root / entry.shard_path
+        requested_keys = set(keys) if keys is not None else None
         shard = self._cache.get(shard_path)
         if shard is None:
             with np.load(shard_path, allow_pickle=True) as data:
-                shard = {key: data[key] for key in data.files}
-            self._cache[shard_path] = shard
+                data_keys = requested_keys if requested_keys is not None else data.files
+                shard = {key: data[key] for key in data_keys}
+            if self.max_cached_shards is None or self.max_cached_shards > 0:
+                self._cache[shard_path] = shard
+                self._cache.move_to_end(shard_path)
+                if self.max_cached_shards is not None:
+                    while len(self._cache) > self.max_cached_shards:
+                        self._cache.popitem(last=False)
+        else:
+            if requested_keys is not None:
+                missing_keys = requested_keys.difference(shard)
+                if missing_keys:
+                    with np.load(shard_path, allow_pickle=True) as data:
+                        for key in missing_keys:
+                            shard[key] = data[key]
+            self._cache.move_to_end(shard_path)
 
         offset = int(entry.sample_offset)
         sample: dict[str, Any] = {}
-        for key, value in shard.items():
+        output_keys = requested_keys if requested_keys is not None else shard.keys()
+        for key in output_keys:
+            value = shard[key]
             item = value[offset]
             if isinstance(item, np.ndarray):
                 sample[key] = item.copy()

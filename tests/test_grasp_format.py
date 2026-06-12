@@ -99,6 +99,39 @@ def test_grasp_repr_with_width_control_points_use_width_from_representation() ->
     assert torch.allclose(wide_cp_torch[3] - wide_cp_torch[4], torch.tensor([0.0, -0.08, 0.0]), atol=1.0e-6)
 
 
+def test_batched_torch_control_points_broadcast_scalar_depth_and_height() -> None:
+    rotation = np.eye(3, dtype=np.float32)
+    first = rotation_translation_to_grasp_repr_np(rotation, np.array([0.0, 0.0, 0.0], dtype=np.float32))
+    second = rotation_translation_to_grasp_repr_np(rotation, np.array([0.1, 0.2, 0.3], dtype=np.float32))
+    grasp = torch.from_numpy(
+        np.stack(
+            [
+                np.concatenate([first, np.array([0.04], dtype=np.float32)]),
+                np.concatenate([second, np.array([0.08], dtype=np.float32)]),
+            ],
+            axis=0,
+        )
+    )
+
+    control_points = grasp_repr_with_width_to_control_points(
+        grasp,
+        depth=0.03,
+        height=DEFAULT_GRIPPER_HEIGHT,
+    )
+
+    assert tuple(control_points.shape) == (2, 11, 3)
+    assert torch.allclose(
+        control_points[0, 3] - control_points[0, 4],
+        torch.tensor([0.0, -0.04, 0.0]),
+        atol=1.0e-6,
+    )
+    assert torch.allclose(
+        control_points[1, 3] - control_points[1, 4],
+        torch.tensor([0.0, -0.08, 0.0]),
+        atol=1.0e-6,
+    )
+
+
 def test_control_points_follow_pose_transform_and_distance() -> None:
     rotation = _rotation_z_90()
     translation = np.array([0.10, 0.20, 0.30], dtype=np.float32)

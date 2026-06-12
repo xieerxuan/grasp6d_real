@@ -1,3 +1,14 @@
 name: grasp_evaluator
+encoder:
+  _target_: grasp6d_real.model.encoder.pointnet_encoder.PointNetEncoder
+  input_dim: 4
+  hidden_dims: [64, 64, 64, 128]
+  global_feature_dim: 1024
+  use_batch_norm: true
+  enable_input_transform: false
+  enable_feature_transform: true
+grasp_dim: 10
 hidden_dims: [256, 256, 128]
 dropout: 0.1
+gripper_depth: 0.02
+gripper_height: 0.02

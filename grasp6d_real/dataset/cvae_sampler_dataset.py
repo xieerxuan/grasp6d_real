@@ -24,6 +24,7 @@ class CVAESamplerDataset(ProcessedObjectDatasetBase):
         camera: str | None = None,
         seed: int = 0,
         max_samples: int | None = None,
+        max_cached_shards: int | None = 2,
         return_all_grasps: bool = False,
         transform: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> None:
@@ -33,6 +34,7 @@ class CVAESamplerDataset(ProcessedObjectDatasetBase):
             camera=camera,
             seed=seed,
             max_samples=max_samples,
+            max_cached_shards=max_cached_shards,
         )
         self.return_all_grasps = bool(return_all_grasps)
         self.transform = transform

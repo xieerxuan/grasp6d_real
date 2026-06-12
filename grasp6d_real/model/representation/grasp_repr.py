@@ -335,9 +335,20 @@ def rotation_translation_to_control_points(
     if translation.shape[-1] != 3:
         raise ValueError(f"translation must have shape [..., 3], got {tuple(translation.shape)}")
     config_value = _as_gripper_config(config)
+    batch_shape = translation.shape[:-1]
     width_tensor = torch.as_tensor(width, dtype=translation.dtype, device=translation.device)
     depth_tensor = torch.as_tensor(depth, dtype=translation.dtype, device=translation.device)
     height_tensor = torch.as_tensor(height, dtype=translation.dtype, device=translation.device)
+    try:
+        width_tensor = torch.broadcast_to(width_tensor, batch_shape)
+        depth_tensor = torch.broadcast_to(depth_tensor, batch_shape)
+        height_tensor = torch.broadcast_to(height_tensor, batch_shape)
+    except RuntimeError as exc:
+        raise ValueError(
+            "width, depth, and height must broadcast to the grasp batch shape "
+            f"{tuple(batch_shape)}; got {tuple(width_tensor.shape)}, "
+            f"{tuple(depth_tensor.shape)}, {tuple(height_tensor.shape)}"
+        ) from exc
     local_points = _canonical_control_points_torch(
         width=width_tensor,
         depth=depth_tensor,

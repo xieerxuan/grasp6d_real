@@ -44,7 +44,7 @@ class CVAESampler(nn.Module):
         self,
         *,
         encoder: PointNetEncoder,
-        latent_dim: int = 32,
+        latent_dim: int = 2,
         grasp_dim: int = 10,
         posterior_hidden_dims: Sequence[int] = (512, 256),
         decoder_hidden_dims: Sequence[int] = (512, 256),
