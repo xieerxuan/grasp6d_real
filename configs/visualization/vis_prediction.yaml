@@ -10,6 +10,30 @@ camera: realsense
 scene_id: scene_0000
 frame_id: "0000"
 object_id: 1
+point_size: 2.0
+window_width: 1680
+window_height: 980
+open_window: true
+
+prediction:
+  sampler_checkpoint: outputs/debug_cvae_latent16_kl0/checkpoints/best.pt
+  evaluator_checkpoint: outputs/train_cvae_evaluator_rs/checkpoints/best.pt
+  num_points: 1024
+  num_grasp_samples: 64
+  top_k: 10
+  selection_mode: evaluator
+  oracle_fric_coef_thresh: 0.4
+  oracle_distance_weight: 20.0
+  oracle_score_weight: 1.0
+  use_graspnet_attribute_completion: false
+  use_gradient_refine: false
+  outlier_method: statistical
+  outlier_nb_neighbors: 20
+  outlier_std_ratio: 2.0
+  refiner_num_steps: 10
+  refiner_step_size: 0.005
+  refiner_translation_radius: 0.2
+  refiner_width_range: [0.0, 0.08]
 
 hydra:
   run:

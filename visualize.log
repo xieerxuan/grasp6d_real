@@ -53,3 +53,52 @@
 [2026-06-11 14:17:08,550][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
 [2026-06-11 14:17:08,607][VisualizeWorkspace][INFO] - workspace=VisualizeWorkspace mode=visualize output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/vis_processed_sample
 [2026-06-11 14:17:21,641][VisualizeWorkspace][INFO] - completed mode=visualize
+[2026-06-13 10:18:05,406][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-13 10:18:05,407][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-13 10:18:05,407][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-13 10:18:05,451][VisualizeWorkspace][INFO] - workspace=VisualizeWorkspace mode=visualize output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/vis_prediction
+[2026-06-13 10:19:37,338][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-13 10:19:37,338][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-13 10:19:37,338][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-13 10:19:37,381][VisualizeWorkspace][INFO] - workspace=VisualizeWorkspace mode=visualize output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/vis_prediction
+[2026-06-13 10:20:33,429][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-13 10:20:33,429][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-13 10:20:33,429][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-13 10:20:33,472][VisualizeWorkspace][INFO] - workspace=VisualizeWorkspace mode=visualize output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/vis_prediction
+[2026-06-13 10:24:12,240][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-13 10:24:12,240][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-13 10:24:12,240][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-13 10:24:12,284][VisualizeWorkspace][INFO] - workspace=VisualizeWorkspace mode=visualize output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/vis_prediction
+[2026-06-13 10:24:12,358][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-13 10:24:12,358][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-13 10:24:12,358][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-13 10:24:12,402][VisualizeWorkspace][INFO] - workspace=VisualizeWorkspace mode=visualize output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/vis_prediction
+[2026-06-13 10:28:11,711][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-13 10:28:11,711][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-13 10:28:11,711][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-13 10:28:11,758][VisualizeWorkspace][INFO] - workspace=VisualizeWorkspace mode=visualize output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/vis_prediction
+[2026-06-13 10:28:12,806][VisualizeWorkspace][INFO] - completed mode=visualize
+[2026-06-13 10:45:21,176][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-13 10:45:21,177][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-13 10:45:21,177][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-13 10:45:21,219][VisualizeWorkspace][INFO] - workspace=VisualizeWorkspace mode=visualize output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/vis_debug_panels
+[2026-06-13 11:50:10,953][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-13 11:50:10,953][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-13 11:50:10,953][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-13 11:50:11,033][VisualizeWorkspace][INFO] - workspace=VisualizeWorkspace mode=visualize output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/vis_debug_panels
+[2026-06-13 11:50:18,787][VisualizeWorkspace][INFO] - completed mode=visualize
+[2026-06-13 11:53:14,437][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-13 11:53:14,437][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-13 11:53:14,437][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-13 11:53:14,480][VisualizeWorkspace][INFO] - workspace=VisualizeWorkspace mode=visualize output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/vis_prediction
+[2026-06-13 12:26:53,557][VisualizeWorkspace][INFO] - completed mode=visualize
+[2026-06-13 12:28:43,618][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-13 12:28:43,618][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-13 12:28:43,618][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-13 12:28:43,661][VisualizeWorkspace][INFO] - workspace=VisualizeWorkspace mode=visualize output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/vis_prediction
+[2026-06-13 12:29:48,531][VisualizeWorkspace][INFO] - completed mode=visualize
+[2026-06-13 13:54:33,483][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-13 13:54:33,483][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-13 13:54:33,483][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-13 13:54:33,528][VisualizeWorkspace][INFO] - workspace=VisualizeWorkspace mode=visualize output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/vis_prediction
+[2026-06-13 13:55:56,244][VisualizeWorkspace][INFO] - completed mode=visualize

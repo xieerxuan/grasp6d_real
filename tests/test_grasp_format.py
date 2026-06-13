@@ -5,6 +5,7 @@ import torch
 
 from grasp6d_real.model.representation.grasp_repr import (
     DEFAULT_GRIPPER_HEIGHT,
+    complete_grasp17d_attributes_by_control_points,
     control_point_distance,
     grasp_17d_to_control_points,
     grasp_17d_to_control_points_np,
@@ -196,3 +197,47 @@ def test_match_grasp_attributes_by_control_points_selects_nearest_candidate() ->
     np.testing.assert_allclose(matched["height"], 0.02, atol=1.0e-6)
     np.testing.assert_allclose(matched["score"], 0.8, atol=1.0e-6)
     assert float(matched["distance"]) > 0.0
+
+
+def test_complete_grasp17d_attributes_by_control_points_keeps_predicted_width() -> None:
+    base_rotation = np.eye(3, dtype=np.float32)
+    predicted_repr = rotation_translation_to_grasp_repr_np(base_rotation, np.array([0.001, 0.0, 0.0], dtype=np.float32))
+    predicted = grasp_repr_to_grasp17d_np(
+        predicted_repr,
+        width=0.055,
+        depth=0.01,
+        height=0.01,
+        score=0.7,
+        object_id=4,
+    )
+    candidates = np.stack(
+        [
+            grasp_repr_to_grasp17d_np(
+                rotation_translation_to_grasp_repr_np(base_rotation, np.array([0.03, 0.0, 0.0], dtype=np.float32)),
+                width=0.08,
+                depth=0.04,
+                height=0.021,
+                score=0.2,
+                object_id=4,
+            ),
+            grasp_repr_to_grasp17d_np(
+                rotation_translation_to_grasp_repr_np(base_rotation, np.array([0.0, 0.0, 0.0], dtype=np.float32)),
+                width=0.02,
+                depth=0.03,
+                height=0.019,
+                score=0.9,
+                object_id=4,
+            ),
+        ],
+        axis=0,
+    )
+
+    completed = complete_grasp17d_attributes_by_control_points(
+        predicted,
+        candidate_grasps_17d=candidates,
+    )
+
+    np.testing.assert_allclose(completed[1], 0.055, atol=1.0e-6)
+    np.testing.assert_allclose(completed[2], 0.019, atol=1.0e-6)
+    np.testing.assert_allclose(completed[3], 0.03, atol=1.0e-6)
+    np.testing.assert_allclose(completed[13:16], predicted[13:16], atol=1.0e-6)

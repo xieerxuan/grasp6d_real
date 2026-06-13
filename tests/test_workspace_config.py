@@ -34,3 +34,13 @@ def test_processed_visualization_config_can_instantiate_workspace() -> None:
         cfg = compose(config_name="visualization/vis_processed_sample")
     workspace = instantiate_workspace(cfg)
     assert workspace.__class__.__name__ == "VisualizeWorkspace"
+
+
+def test_prediction_visualization_config_can_instantiate_workspace() -> None:
+    with initialize_config_dir(version_base=None, config_dir=str(config_root())):
+        cfg = compose(config_name="visualization/vis_prediction")
+    workspace = instantiate_workspace(cfg)
+    assert workspace.__class__.__name__ == "VisualizeWorkspace"
+    assert cfg.prediction.use_gradient_refine is False
+    assert str(cfg.prediction.evaluator_checkpoint).endswith("outputs/train_cvae_evaluator_rs/checkpoints/best.pt")
+    assert cfg.open_window is False

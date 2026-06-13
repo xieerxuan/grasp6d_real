@@ -370,16 +370,76 @@ python -m grasp6d_real.scripts.debug_single_sample \
 - `--dump-json`
 - `--open-window`
 
-## 6. 当前未实现或仅为占位的配置
+## 6. 预测抓取四联窗口
 
-`visualization/vis_prediction` 配置文件目前存在，但工作区尚未实现对应逻辑：
+`visualization/vis_prediction` 现在会打开预测抓取四联窗口，展示：
+
+1. `Scene Cloud`
+2. `Local Cloud + Top-K`
+3. `Local Cloud + Best`
+4. `Scene Cloud + Best`
+
+默认命令会执行 prediction 推理并写出 report，不强制打开 Open3D 窗口：
 
 ```bash
 python -m grasp6d_real.scripts.visualize \
   --config-name visualization/vis_prediction
 ```
 
-当前不会得到 prediction 对比可视化窗口，只会进入占位逻辑。
+当前默认是先看 `sampler` 直出的效果，也就是：
+
+- 候选抓取由 `sampler` 生成
+- 用 `evaluator` 做 `top-k` / `best` 排序
+- 不启用 `gradient refine`
+
+命令：
+
+```bash
+python -m grasp6d_real.scripts.visualize \
+  --config-name visualization/vis_prediction \
+  scene_id=scene_0000 \
+  frame_id=0000 \
+  object_id=15 \
+  prediction.sampler_checkpoint=outputs/debug_cvae_latent16_kl0/checkpoints/best.pt \
+  prediction.evaluator_checkpoint=outputs/train_cvae_evaluator_rs/checkpoints/best.pt
+```
+
+如果要实际打开四联窗口，还需要显式传：
+
+```bash
+python -m grasp6d_real.scripts.visualize \
+  --config-name visualization/vis_prediction \
+  open_window=true \
+  scene_id=scene_0000 \
+  frame_id=0000 \
+  object_id=15 \
+  prediction.sampler_checkpoint=outputs/train_cvae_sampler_rs/checkpoints/best.pt \
+  prediction.evaluator_checkpoint=outputs/debug_overfit_cvae_evaluator_t27_clean/checkpoints/best.pt
+```
+
+
+若后续要切到 `gradient refine` 路径，可继续通过命令行打开接口：
+
+```bash
+python -m grasp6d_real.scripts.visualize \
+  --config-name visualization/vis_prediction \
+  scene_id=scene_0000 \
+  frame_id=0000 \
+  object_id=15 \
+  prediction.sampler_checkpoint=outputs/train_cvae_sampler_rs/checkpoints/best.pt \
+  prediction.evaluator_checkpoint=outputs/debug_overfit_cvae_evaluator_t27_clean/checkpoints/best.pt \
+  prediction.use_gradient_refine=true
+```
+
+常用覆盖项：
+
+- `prediction.num_points=1024`
+- `prediction.num_grasp_samples=64`
+- `prediction.top_k=10`
+- `prediction.use_gradient_refine=false`
+- `prediction.outlier_method=statistical`
+- `prediction.outlier_nb_neighbors=20`
+- `prediction.outlier_std_ratio=2.0`
 
 对应配置文件：
 [configs/visualization/vis_prediction.yaml](/home/waterbear/User_XEX/Projects/grasp6d_real/configs/visualization/vis_prediction.yaml:1)

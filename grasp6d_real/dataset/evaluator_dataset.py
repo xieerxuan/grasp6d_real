@@ -22,6 +22,7 @@ class EvaluatorDataset(ProcessedObjectDatasetBase):
         camera: str | None = None,
         seed: int = 0,
         max_samples: int | None = None,
+        max_cached_shards: int | None = 2,
         negative_ratio: float = 0.5,
         hard_negative_ratio: float = 0.5,
         translation_noise_scale: float = 0.015,
@@ -36,6 +37,7 @@ class EvaluatorDataset(ProcessedObjectDatasetBase):
             camera=camera,
             seed=seed,
             max_samples=max_samples,
+            max_cached_shards=max_cached_shards,
         )
         self.negative_ratio = float(negative_ratio)
         self.hard_negative_ratio = float(hard_negative_ratio)

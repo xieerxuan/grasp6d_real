@@ -8,6 +8,7 @@ from grasp6d_real.model.evaluator import (
     EvaluatorLoss,
     EvaluatorLossOutput,
 )
+from grasp6d_real.model.refiner import GradientGraspRefiner, GradientRefinerOutput
 
 __all__ = [
     "CVAEGraspEvaluator",
@@ -19,6 +20,8 @@ __all__ = [
     "CVAESamplerOutput",
     "EvaluatorLoss",
     "EvaluatorLossOutput",
+    "GradientGraspRefiner",
+    "GradientRefinerOutput",
     "PointNetEncoder",
     "PointNetEncoderOutput",
 ]

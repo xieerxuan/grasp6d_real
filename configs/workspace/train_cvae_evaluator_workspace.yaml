@@ -11,11 +11,14 @@ workspace:
   _target_: grasp6d_real.workspace.train_cvae_evaluator_workspace.TrainCVAEEvaluatorWorkspace
   output_dir: outputs/${name}
   seed: 42
-  device: cpu
+  device: cuda
 
 train:
-  batch_size: 32
-  num_workers: 4
+  batch_size: 128
+  num_workers: 8
+  persistent_workers: true
+  max_cached_shards: 4
+  shard_batch_sampler: true
   max_epochs: 200
   grad_clip_norm: 1.0
   log_interval: 20
@@ -23,6 +26,19 @@ train:
   save_interval: 5
   overfit: false
   overfit_num_samples: 16
+
+logging:
+  progress_bar: true
+  wandb:
+    enabled: true
+    project: grasp6d-real
+    entity: null
+    name: ${name}
+    mode: online
+    id: null
+    resume: allow
+    console: off
+    tags: []
 
 optimizer:
   name: adamw
@@ -42,6 +58,7 @@ checkpoint:
   mode: min
   save_top_k: 3
   resume_path: null
+  overwrite: false
 
 hydra:
   run:

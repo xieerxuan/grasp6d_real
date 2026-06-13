@@ -4,8 +4,10 @@ from grasp6d_real.graspnet.depth_to_cloud import depth_to_cloud
 from grasp6d_real.graspnet.io import load_rgbd_frame
 from grasp6d_real.visualization.debug_panels import MultiPanelGraspVisualizer
 from grasp6d_real.visualization.open3d_vis import save_and_show_scene_cloud, save_rgb_depth_artifacts
+from grasp6d_real.visualization.prediction_panels import PredictionPanelVisualizer, prepare_prediction_visualization_data
 from grasp6d_real.visualization.processed_sample_vis import inspect_processed_sample
 from grasp6d_real.workspace.base_workspace import BaseWorkspace
+import json
 
 
 class VisualizeWorkspace(BaseWorkspace):
@@ -18,6 +20,8 @@ class VisualizeWorkspace(BaseWorkspace):
             return self._run_vis_debug_panels()
         if self.name == "vis_processed_sample":
             return self._run_vis_processed_sample()
+        if self.name == "vis_prediction":
+            return self._run_vis_prediction()
 
         self.logger.info("visualization workspace skeleton ready for name=%s", self.name)
         return self.summary()
@@ -144,6 +148,139 @@ class VisualizeWorkspace(BaseWorkspace):
                 "object_id": int(result["record"]["object_id"]),
                 "artifacts": result["artifacts"],
                 "report_path": str(result["report_path"]),
+            }
+        )
+        return summary
+
+    def _run_vis_prediction(self) -> dict:
+        prediction_cfg = self.cfg.prediction
+        open_window = bool(self.cfg.get("open_window", False))
+        if not open_window:
+            data = prepare_prediction_visualization_data(
+                dataset_root=self.cfg.dataset_root,
+                scene_id=self.cfg.scene_id,
+                frame_id=self.cfg.frame_id,
+                object_id=int(self.cfg.get("object_id")),
+                camera=self.cfg.camera,
+                sampler_checkpoint=prediction_cfg.sampler_checkpoint,
+                evaluator_checkpoint=prediction_cfg.get("evaluator_checkpoint"),
+                device=str(self.cfg.workspace.get("device", "cpu")),
+                num_points=int(prediction_cfg.get("num_points", 1024)),
+                num_grasp_samples=int(prediction_cfg.get("num_grasp_samples", 64)),
+                top_k=int(prediction_cfg.get("top_k", 10)),
+                use_gradient_refine=bool(prediction_cfg.get("use_gradient_refine", False)),
+                outlier_method=str(prediction_cfg.get("outlier_method", "statistical")),
+                outlier_nb_neighbors=int(prediction_cfg.get("outlier_nb_neighbors", 20)),
+                outlier_std_ratio=float(prediction_cfg.get("outlier_std_ratio", 2.0)),
+                refiner_num_steps=int(prediction_cfg.get("refiner_num_steps", 10)),
+                refiner_step_size=float(prediction_cfg.get("refiner_step_size", 0.005)),
+                refiner_translation_radius=float(prediction_cfg.get("refiner_translation_radius", 0.2)),
+                refiner_width_range=list(prediction_cfg.get("refiner_width_range", [0.0, 0.08])),
+                selection_mode=prediction_cfg.get("selection_mode"),
+                oracle_fric_coef_thresh=float(prediction_cfg.get("oracle_fric_coef_thresh", 0.4)),
+                oracle_distance_weight=float(prediction_cfg.get("oracle_distance_weight", 20.0)),
+                oracle_score_weight=float(prediction_cfg.get("oracle_score_weight", 1.0)),
+                use_graspnet_attribute_completion=bool(
+                    prediction_cfg.get("use_graspnet_attribute_completion", False)
+                ),
+            )
+            report = {
+                "selection": {
+                    "scene_id": data.selection.scene_id,
+                    "frame_id": data.selection.frame_id,
+                    "camera": data.selection.camera,
+                    "object_id": int(data.selection.object_id),
+                },
+                "prediction_mode": data.prediction_source,
+                "selection_mode": data.selection_mode,
+                "sampler_checkpoint": str(prediction_cfg.sampler_checkpoint),
+                "evaluator_checkpoint": (
+                    None if prediction_cfg.get("evaluator_checkpoint") is None else str(prediction_cfg.evaluator_checkpoint)
+                ),
+                "num_scene_points": int(data.num_scene_points),
+                "num_object_points_raw": int(data.num_object_points_raw),
+                "num_object_points_sampled": int(data.num_object_points_sampled),
+                "num_sampled_grasps": int(data.prediction.sampled_grasps_local.shape[0]),
+                "num_top_grasps": int(data.prediction.top_grasps_local.shape[0]),
+                "best_scores": [float(x) for x in data.prediction.scores[: min(5, len(data.prediction.scores))]],
+                "best_grasp_local": data.prediction.grasps_local[0].astype(float).tolist()
+                if len(data.prediction.grasps_local) > 0
+                else None,
+                "top_grasps_local": data.prediction.top_grasps_local.astype(float).tolist(),
+                "top_scores": data.prediction.top_scores.astype(float).tolist(),
+            }
+            report_path = self.output_dir / (
+                f"{data.selection.scene_id}_{data.selection.frame_id}_object_{int(data.selection.object_id):03d}_prediction_report.json"
+            )
+            report_path.write_text(json.dumps(report, ensure_ascii=True, indent=2), encoding="utf-8")
+
+            summary = self.summary()
+            summary.update(
+                {
+                    "scene_id": data.selection.scene_id,
+                    "frame_id": data.selection.frame_id,
+                    "camera": data.selection.camera,
+                    "object_id": int(data.selection.object_id),
+                    "prediction_mode": data.prediction_source,
+                    "selection_mode": data.selection_mode,
+                    "sampler_checkpoint": str(prediction_cfg.sampler_checkpoint),
+                    "evaluator_checkpoint": (
+                        None if prediction_cfg.get("evaluator_checkpoint") is None else str(prediction_cfg.evaluator_checkpoint)
+                    ),
+                    "open_window": False,
+                    "report_path": str(report_path),
+                }
+            )
+            return summary
+
+        visualizer = PredictionPanelVisualizer(
+            dataset_root=self.cfg.dataset_root,
+            camera=self.cfg.camera,
+            scene_id=self.cfg.scene_id,
+            frame_id=self.cfg.frame_id,
+            object_id=self.cfg.get("object_id"),
+            output_dir=self.output_dir,
+            sampler_checkpoint=prediction_cfg.sampler_checkpoint,
+            evaluator_checkpoint=prediction_cfg.get("evaluator_checkpoint"),
+            device=str(self.cfg.workspace.get("device", "cpu")),
+            point_size=float(self.cfg.get("point_size", 2.0)),
+            num_points=int(prediction_cfg.get("num_points", 1024)),
+            num_grasp_samples=int(prediction_cfg.get("num_grasp_samples", 64)),
+            top_k=int(prediction_cfg.get("top_k", 10)),
+            use_gradient_refine=bool(prediction_cfg.get("use_gradient_refine", False)),
+            outlier_method=str(prediction_cfg.get("outlier_method", "statistical")),
+            outlier_nb_neighbors=int(prediction_cfg.get("outlier_nb_neighbors", 20)),
+            outlier_std_ratio=float(prediction_cfg.get("outlier_std_ratio", 2.0)),
+            refiner_num_steps=int(prediction_cfg.get("refiner_num_steps", 10)),
+            refiner_step_size=float(prediction_cfg.get("refiner_step_size", 0.005)),
+            refiner_translation_radius=float(prediction_cfg.get("refiner_translation_radius", 0.2)),
+            refiner_width_range=list(prediction_cfg.get("refiner_width_range", [0.0, 0.08])),
+            selection_mode=prediction_cfg.get("selection_mode"),
+            oracle_fric_coef_thresh=float(prediction_cfg.get("oracle_fric_coef_thresh", 0.4)),
+            oracle_distance_weight=float(prediction_cfg.get("oracle_distance_weight", 20.0)),
+            oracle_score_weight=float(prediction_cfg.get("oracle_score_weight", 1.0)),
+            use_graspnet_attribute_completion=bool(prediction_cfg.get("use_graspnet_attribute_completion", False)),
+            scene_width=int(self.cfg.get("window_width", 1680)),
+            scene_height=int(self.cfg.get("window_height", 980)),
+            open_window=open_window,
+        )
+        visualizer.run()
+
+        summary = self.summary()
+        summary.update(
+            {
+                "scene_id": str(self.cfg.scene_id),
+                "frame_id": str(self.cfg.frame_id),
+                "camera": str(self.cfg.camera),
+                "object_id": int(self.cfg.get("object_id", 0)),
+                "prediction_mode": "refine" if bool(prediction_cfg.get("use_gradient_refine", False)) else "sampler",
+                "selection_mode": str(prediction_cfg.get("selection_mode", "auto")),
+                "sampler_checkpoint": str(prediction_cfg.sampler_checkpoint),
+                "evaluator_checkpoint": (
+                    None if prediction_cfg.get("evaluator_checkpoint") is None else str(prediction_cfg.evaluator_checkpoint)
+                ),
+                "open_window": True,
+                "output_dir": str(self.output_dir),
             }
         )
         return summary

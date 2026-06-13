@@ -1427,6 +1427,74 @@ eval:
   scene_ids: [25, 26, 27, 28, 29]
 ```
 
+如果要分别对训练集和测试集输出统计，评估工作区需要支持基于本地 scene split 自动展开 `scene_ids`：
+
+```yaml
+eval:
+  root: data/graspnet_raw
+  camera: realsense
+  split: custom
+  dump_dir: outputs/cvae_rs_dump
+  proc: 8
+  target_splits: [train, test]
+  scene_splits:
+    train: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    val: [20, 21, 22, 23, 24]
+    test: [25, 26, 27, 28, 29]
+```
+
+评估输出目录建议固定成：
+
+```text
+outputs/eval_graspnet/
+  train/
+    summary.json
+    scene_metrics.json
+    grasp_diagnostics.jsonl
+    grasp_diagnostics.csv
+  test/
+    summary.json
+    scene_metrics.json
+    grasp_diagnostics.jsonl
+    grasp_diagnostics.csv
+```
+
+其中 `summary.json` 至少同时包含官方/现有 scene-level 汇总项和下面三个新增比例指标：
+
+```python
+{
+  "num_grasps": int,
+  "num_collision": int,
+  "num_valid_contact": int,
+  "num_collision_free_and_valid_contact": int,
+  "collision_grasp_ratio": float,
+  "non_empty_closing_region_ratio": float,
+  "collision_free_and_valid_contact_ratio": float,
+}
+```
+
+口径统一按“预测 grasp 条数”统计：
+
+```text
+collision grasp ratio
+  = (# collision == true) / (# predicted grasps)
+
+non-empty closing region ratio
+  = (# valid_contact == true) / (# predicted grasps)
+
+collision-free and valid-contact ratio
+  = (# collision == false and valid_contact == true) / (# predicted grasps)
+```
+
+实现上建议把 `valid_contact` 与 `non_empty_closing_region` 当作同一布尔量的两种命名：
+
+```text
+valid_contact == true
+<=> non-empty closing region == true
+```
+
+这样训练集与测试集上的统计、可视化和后续分析都不需要维护两套字段名。
+
 提醒：
 
 ```text
@@ -1439,6 +1507,8 @@ eval:
    - collision grasp ratio
    - non-empty closing region ratio
    - collision-free and valid-contact ratio
+7. 上述三个比例指标需要对 `train` 和 `test` 两个 split 分别输出，不能只保留混合总表
+8. 逐 grasp 诊断建议同时落 `jsonl` 和 `csv`，便于后续脚本分析和人工抽查
 ```
 
 ------
@@ -1503,14 +1573,101 @@ python -m grasp6d_real.scripts.visualize \
   checkpoint=...
 ```
 
-显示：
+第一版 `vis_prediction` 不再只停留在“看若干 sampled grasps”，而是要做成与现有 debug panel 风格一致的四联窗口。固定展示四个 panel：
 
 ```text
-object points
-GT grasps
-sampled grasps
-evaluator top-K
-refined grasps
+1. Scene Cloud
+2. Local Object Cloud + top-K predicted grasps
+3. Local Object Cloud + best predicted grasp
+4. Scene Cloud + best predicted grasp for current object
+```
+
+含义要求：
+
+```text
+panel 1:
+  使用整帧 scene point cloud，相机坐标系
+
+panel 2:
+  使用当前 object crop 的 local point cloud
+  叠加 policy 输出的 top-K grasps
+  夹爪几何由预测 `width` 和给定 `height/depth` 展开
+
+panel 3:
+  使用当前 object crop 的 local point cloud
+  只显示排序后的最优预测 grasp
+  便于检查单抓取姿态、开口宽度和手指间距
+
+panel 4:
+  使用整帧 scene point cloud
+  只显示当前 object 的最优预测 grasp
+  该抓取必须先从 local frame 通过 `T_local_to_cam` 变换到 camera frame 后再渲染
+```
+
+也就是说，`vis_prediction` 至少要同时走两套坐标：
+
+```text
+local/object frame:
+  panel 2, panel 3
+
+camera/scene frame:
+  panel 1, panel 4
+```
+
+这里最后一个 panel 不能直接复用 local grasp 几何，必须显式做：
+
+```python
+T_grasp_cam = T_local_to_cam @ T_grasp_local
+```
+
+再按 `camera frame` 重新生成夹爪可视化几何，否则会出现“物体局部图里正确、场景图里漂移”的假阳性。
+
+为了与当前实现保持一致，交互和排版风格建议直接复用已有 `debug_panels.py` 的模式：
+
+```text
+1. 顶部保留 Scene / Frame / Object 选择器与 Reload
+2. 四个 panel 都支持独立 Capture
+3. 标题栏显示 scene/frame/object、top-K 数量、best grasp 分数等摘要
+4. 背景、点大小、mesh 材质风格与现有 GT/debug panel 一致
+```
+
+夹爪形状要求：
+
+```text
+1. 平移与旋转来自模型预测 grasp pose
+2. finger spacing 来自模型预测 `width`
+3. `height`、`depth` 由配置给定，不从网络预测
+4. 所有 panel 使用同一组 `width/depth/height` 展开规则
+```
+
+如果没有可直接复用的 CAD 模型，第一版也至少要保证基于 Franka 参数化几何生成出的 mesh/line-set 与 evaluator/control-point 使用的几何定义一致。
+
+### 16.5 Franka 夹爪 mesh 渲染可视化
+
+除四联 panel 外，还需要一个更聚焦的渲染视图，用于看“物体点云 + Franka 夹爪模型”：
+
+```text
+object point cloud
++ rendered franka gripper mesh at predicted pose
+```
+
+目标不是只画 control points，而是要看到具备真实手指厚度/掌部结构的 Franka 夹爪形状。最少要求：
+
+```text
+1. 夹爪模型开口宽度由预测 `width` 控制
+2. 夹爪朝向与平移由最优预测 grasp 决定
+3. 渲染坐标系至少支持 local object frame
+4. 如同时提供 scene frame 版本，必须复用同一 `local->camera` 变换
+```
+
+建议提供单独截图产物，例如：
+
+```text
+outputs/vis_prediction/
+  scene_0000_0000_object_015_panel_scene_best.png
+  scene_0000_0000_object_015_panel_object_topk.png
+  scene_0000_0000_object_015_panel_object_best.png
+  scene_0000_0000_object_015_panel_franka_mesh.png
 ```
 
 建议每个训练 epoch 保存固定样本图：

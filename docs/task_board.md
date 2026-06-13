@@ -57,13 +57,20 @@
 | T25 | DONE | 实现 grasp evaluator 网络 | T16, T19, T20 | `grasp_evaluator.py`、`evaluator_loss.py` | 可对候选 grasp 输出二分类分数，gripper geometry 必须使用 `pose + width` 展开 |
 | T26 | DONE | 实现 evaluator 训练 workspace | T03, T16, T25 | `train_cvae_evaluator_workspace.py` | 训练、验证、checkpoint 完整 |
 | T27 | DONE | 完成 evaluator overfit 与 AUC 验证 | T26 | 训练结果记录 | 小样本 acc > 95%，validation AUC 明显高于随机 |
-| T28 | TODO | 实现 gradient refiner | T25 | `gradient_refiner.py` | refinement 后 evaluator score 上升，rotation 不出现 NaN，且 `width` 在 Franka 合法范围内可优化 |
-| T29 | TODO | 实现 `CVAE6DGraspPolicy` | T21, T25, T28 | `cvae_6dof_policy.py` | 完成 sample、score、top-K、refine、NMS、17D 转换；内部输出为 `pose + width` |
-| T30 | TODO | 实现 depth 最近邻继承与 17D 补全策略 | T29 | `pose + width` 到 GT attribute 的后处理逻辑 | 输出 `GraspGroup` 时保留模型预测 `width`，并补全合法 `depth/height` |
+| T28 | DONE | 实现 gradient refiner | T25 | `gradient_refiner.py` | refinement 后 evaluator score 上升，rotation 不出现 NaN，且 `width` 在 Franka 合法范围内可优化 |
+| T29 | DONE | 实现 `CVAE6DGraspPolicy` | T21, T25, T28 | `cvae_6dof_policy.py` | 完成 sample、score、top-K、refine、NMS、17D 转换；内部输出为 `pose + width` |
+| T30 | DONE | 实现 depth 最近邻继承与 17D 补全策略 | T29 | `pose + width` 到 GT attribute 的后处理逻辑 | 输出 `GraspGroup` 时保留模型预测 `width`，并补全合法 `depth/height` |
 | T31 | TODO | 实现 scene-level inference workspace | T03, T29, T30 | `infer_cvae_workspace.py` | 可遍历 scene、逐物体预测并合并 grasp |
 | T32 | TODO | 实现 dump adapter | T31 | `dump_adapter.py` | 输出目录与 `scene_xxxx/camera/xxxx.npy` 规范一致 |
 | T33 | TODO | 实现本地评估封装 | T32 | `eval_adapter.py`、`eval_graspnet_workspace.py` | 可对 `scene_0025` 到 `scene_0029` 调用 `GraspNetEval` 完成本地评估，并输出 scene-level 汇总指标；需确认 dump 的 `width` 来自模型预测而非 GT 继承 |
 | T33A | TODO | 导出逐 grasp 碰撞与有效接触诊断 | T33 | `eval_adapter.py` 逐样本诊断输出、统计汇总 | 对每个测试样本中每个预测 grasp 保留 `score`、`collision`、`valid_contact`，并汇总 `collision grasp ratio`、`non-empty closing region ratio`、`collision-free and valid-contact ratio` |
+| T34 | TODO | 扩展评估工作区支持按 split 批量评估与统一落盘 | T31, T32, T33, T33A | `eval_graspnet_workspace.py`、评估配置与输出目录规范 | 可分别对 `train`、`test` split 运行评估，输出 `summary.json`、逐样本诊断文件和日志，且结果目录可稳定复用 |
+| T35 | TODO | 输出训练集三项评估指标 | T34 | train split 评估汇总产物 | 对训练集预测结果额外输出 `collision grasp ratio`、`non-empty closing region ratio`、`collision-free and valid-contact ratio`，并可追溯到 scene/frame 级明细 |
+| T36 | TODO | 输出测试集三项评估指标 | T34 | test split 评估汇总产物 | 对测试集预测结果额外输出 `collision grasp ratio`、`non-empty closing region ratio`、`collision-free and valid-contact ratio`，并与 scene-level 汇总一起保存 |
+| T37 | TODO | 导出评估诊断明细与可消费格式 | T34 | `json/csv/jsonl` 诊断文件约定 | 每个预测 grasp 至少保留 `scene_id`、`frame_id`、`object_id`、`grasp_index`、`score`、`collision`、`valid_contact`，并支持后续可视化直接读取 |
+| T38 | DONE | 实现预测抓取四联可视化面板 | T29 | `vis_prediction` 工作区/UI | 同一界面同时展示：场景点云、物体点云+top-k 抓取、物体点云+最优预测抓取、场景点云+当前物体最优预测抓取；支持命令行切换 `sampler` 直出 / `gradient refine` 接口（当前默认先看 sampler 效果） |
+| T39 | TODO | 补齐最优预测抓取的坐标变换与面板风格对齐 | T38 | `local->camera` 抓取变换与 panel 复用逻辑 | 最后一幅图中的夹爪位姿正确使用 `T_local_to_cam` 变换，交互与截图风格对齐现有 debug panel |
+| T40 | TODO | 实现 Franka 夹爪模型渲染可视化 | T29, T30, T38 | `Franka` mesh/geometry 渲染视图 | 可视化 `物体点云 + 模型预测位姿的 Franka 夹爪`，夹爪开口由预测 `width` 决定，`height/depth` 由配置提供 |
 
 ## 4. 推荐推进顺序
 

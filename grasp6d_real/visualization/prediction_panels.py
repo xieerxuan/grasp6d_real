@@ -1,0 +1,762 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import subprocess
+import sys
+import torch
+from graspnetAPI import GraspGroup
+from hydra import compose, initialize_config_dir
+from hydra.utils import instantiate
+
+from grasp6d_real.common.config import config_root, resolve_path
+from grasp6d_real.common.pointcloud import PointCloudSamplingResult, clean_and_sample_points
+from grasp6d_real.common.rotation import matrix_to_rotation_6d_np, rotation_6d_to_matrix_np
+from grasp6d_real.graspnet.depth_to_cloud import depth_to_cloud
+from grasp6d_real.graspnet.io import load_rgbd_frame, normalize_frame_id, normalize_scene_id
+from grasp6d_real.graspnet.label_adapter import load_object_grasps_for_frame, localize_object_grasps
+from grasp6d_real.graspnet.object_crop import crop_object_from_frame
+from grasp6d_real.model.cvae import CVAESampler
+from grasp6d_real.model.evaluator import CVAEGraspEvaluator
+from grasp6d_real.model.refiner import GradientGraspRefiner
+from grasp6d_real.model.representation import DEFAULT_GRIPPER_HEIGHT, grasp_repr_to_grasp17d_np
+from grasp6d_real.policy import CVAE6DGraspPolicy, CVAE6DGraspPolicyOutput
+from grasp6d_real.visualization.debug_panels import (
+    _ViewPanel,
+    _estimate_axes_scale,
+    _import_open3d,
+    list_scene_to_frames,
+)
+from grasp6d_real.visualization.grasp_vis import grasp_group_to_open3d_geometries
+from grasp6d_real.visualization.open3d_vis import make_open3d_point_cloud
+
+DEFAULT_GRIPPER_DEPTH = 0.02
+GRASPNET_ORACLE_MODES = {"graspnet_oracle", "oracle"}
+
+
+def _can_create_open3d_window() -> tuple[bool, str]:
+    probe = (
+        "import open3d as o3d\n"
+        "from open3d.visualization import gui\n"
+        "gui.Application.instance.initialize()\n"
+        "win = gui.Application.instance.create_window('probe', 64, 64)\n"
+        "gui.Application.instance.post_to_main_thread(win, lambda: gui.Application.instance.quit())\n"
+        "gui.Application.instance.run()\n"
+    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", probe],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except OSError as exc:
+        return False, f"failed to spawn Open3D probe: {exc}"
+
+    if result.returncode == 0:
+        return True, ""
+    stderr = (result.stderr or "").strip()
+    if result.returncode < 0:
+        return False, f"Open3D GUI probe exited with signal {-result.returncode}. {stderr}".strip()
+    return False, f"Open3D GUI probe exited with code {result.returncode}. {stderr}".strip()
+
+
+def _load_train_config(config_name: str):
+    with initialize_config_dir(version_base=None, config_dir=str(config_root())):
+        return compose(config_name=config_name)
+
+
+def _load_checkpoint_bundle(checkpoint_path: str | Path, device: torch.device) -> dict[str, Any]:
+    path = resolve_path(checkpoint_path)
+    if path is None or not path.is_file():
+        raise FileNotFoundError(f"checkpoint not found: {checkpoint_path}")
+    return torch.load(path, map_location=device)
+
+
+def _instantiate_sampler_from_checkpoint(
+    checkpoint_path: str | Path,
+    *,
+    device: torch.device,
+) -> CVAESampler:
+    checkpoint = _load_checkpoint_bundle(checkpoint_path, device)
+    cfg_dict = checkpoint.get("config")
+    cfg = cfg_dict if isinstance(cfg_dict, dict) else _load_train_config("workspace/train_cvae_sampler_workspace")
+    model_cfg = cfg["model"] if isinstance(cfg, dict) else cfg.model
+    encoder = instantiate(model_cfg["encoder"] if isinstance(model_cfg, dict) else model_cfg.encoder)
+    model = CVAESampler(
+        encoder=encoder,
+        latent_dim=int(model_cfg["latent_dim"] if isinstance(model_cfg, dict) else model_cfg.latent_dim),
+        grasp_dim=int(model_cfg["grasp_dim"] if isinstance(model_cfg, dict) else model_cfg.grasp_dim),
+        posterior_hidden_dims=(
+            model_cfg.get("posterior_hidden_dims", [512, 256])
+            if isinstance(model_cfg, dict)
+            else model_cfg.get("posterior_hidden_dims", [512, 256])
+        ),
+        decoder_hidden_dims=(
+            model_cfg.get("decoder_hidden_dims", [512, 256])
+            if isinstance(model_cfg, dict)
+            else model_cfg.get("decoder_hidden_dims", [512, 256])
+        ),
+    ).to(device)
+    model.load_state_dict(checkpoint["model"])
+    model.eval()
+    return model
+
+
+def _instantiate_evaluator_from_checkpoint(
+    checkpoint_path: str | Path | None,
+    *,
+    device: torch.device,
+) -> CVAEGraspEvaluator | None:
+    if checkpoint_path is None:
+        return None
+    checkpoint = _load_checkpoint_bundle(checkpoint_path, device)
+    cfg_dict = checkpoint.get("config")
+    cfg = cfg_dict if isinstance(cfg_dict, dict) else _load_train_config("workspace/train_cvae_evaluator_workspace")
+    model_cfg = cfg["model"] if isinstance(cfg, dict) else cfg.model
+    encoder = instantiate(model_cfg["encoder"] if isinstance(model_cfg, dict) else model_cfg.encoder)
+    model = CVAEGraspEvaluator(
+        encoder=encoder,
+        hidden_dims=(
+            model_cfg.get("hidden_dims", [256, 256, 128])
+            if isinstance(model_cfg, dict)
+            else model_cfg.get("hidden_dims", [256, 256, 128])
+        ),
+        dropout=float(model_cfg["dropout"] if isinstance(model_cfg, dict) else model_cfg.get("dropout", 0.1)),
+        grasp_dim=int(model_cfg["grasp_dim"] if isinstance(model_cfg, dict) else model_cfg.get("grasp_dim", 10)),
+        gripper_depth=float(
+            model_cfg["gripper_depth"] if isinstance(model_cfg, dict) else model_cfg.get("gripper_depth", DEFAULT_GRIPPER_DEPTH)
+        ),
+        gripper_height=float(
+            model_cfg["gripper_height"] if isinstance(model_cfg, dict) else model_cfg.get("gripper_height", DEFAULT_GRIPPER_HEIGHT)
+        ),
+    ).to(device)
+    model.load_state_dict(checkpoint["model"])
+    model.eval()
+    return model
+
+
+def _grasp_repr_local_to_camera(grasp_local: np.ndarray, T_local_to_cam: np.ndarray) -> np.ndarray:
+    local = np.asarray(grasp_local, dtype=np.float32).reshape(-1, 10)
+    transform = np.asarray(T_local_to_cam, dtype=np.float32).reshape(4, 4)
+    frame_rotation = transform[:3, :3]
+    frame_translation = transform[:3, 3]
+    rotation_local = rotation_6d_to_matrix_np(local[:, 3:9])
+    translation_camera = local[:, 0:3] @ frame_rotation.T + frame_translation[None, :]
+    rotation_camera = np.matmul(frame_rotation[None, :, :], rotation_local)
+    rot6d_camera = matrix_to_rotation_6d_np(rotation_camera)
+    return np.concatenate([translation_camera, rot6d_camera, local[:, 9:10]], axis=-1).astype(np.float32, copy=False)
+
+
+def _grasp_repr_to_grasp_group(
+    grasp_repr: np.ndarray,
+    *,
+    score: float | np.ndarray,
+    object_id: int,
+    gripper_depth: float,
+    gripper_height: float,
+) -> GraspGroup:
+    grasp_array = np.asarray(grasp_repr, dtype=np.float32).reshape(-1, 10)
+    grasp_17d = grasp_repr_to_grasp17d_np(
+        grasp_array[:, :9],
+        width=grasp_array[:, 9],
+        depth=float(gripper_depth),
+        height=float(gripper_height),
+        score=score,
+        object_id=int(object_id),
+    )
+    return GraspGroup(grasp_17d.astype(np.float32, copy=False))
+
+
+def _selection_stem(scene_id: str, frame_id: str, object_id: int, suffix: str) -> str:
+    return f"{scene_id}_{frame_id}_object_{int(object_id):03d}_{suffix}"
+
+
+@dataclass(frozen=True)
+class PredictionSelection:
+    scene_id: str
+    frame_id: str
+    camera: str
+    object_id: int
+
+
+@dataclass
+class PredictionVisualizationData:
+    selection: PredictionSelection
+    available_object_ids: list[int]
+    rgb: np.ndarray
+    scene_points: np.ndarray
+    object_points_local_raw: np.ndarray
+    object_points_local_sampled: np.ndarray
+    object_points_camera_sampled: np.ndarray
+    num_scene_points: int
+    num_object_points_raw: int
+    num_object_points_sampled: int
+    scene_cloud_geometry: Any
+    object_cloud_geometry: Any
+    object_sampled_cloud_geometry: Any
+    local_axes_geometry: Any
+    top_grasp_group_local: GraspGroup
+    best_grasp_group_local: GraspGroup
+    best_grasp_group_camera: GraspGroup
+    top_grasp_geometries_local: list[Any]
+    best_grasp_geometries_local: list[Any]
+    best_grasp_geometries_camera: list[Any]
+    prediction: CVAE6DGraspPolicyOutput
+    sampling: PointCloudSamplingResult
+    prediction_source: str
+    selection_mode: str
+    gripper_depth: float
+    gripper_height: float
+
+
+def prepare_prediction_visualization_data(
+    *,
+    dataset_root: str | Path,
+    scene_id: str | int,
+    frame_id: str | int,
+    object_id: int,
+    camera: str,
+    sampler_checkpoint: str | Path,
+    evaluator_checkpoint: str | Path | None = None,
+    device: str = "cpu",
+    num_points: int = 1024,
+    num_grasp_samples: int = 64,
+    top_k: int = 10,
+    use_gradient_refine: bool = False,
+    outlier_method: str = "statistical",
+    outlier_nb_neighbors: int = 20,
+    outlier_std_ratio: float = 2.0,
+    refiner_num_steps: int = 10,
+    refiner_step_size: float = 0.005,
+    refiner_translation_radius: float = 0.2,
+    refiner_width_range: tuple[float, float] | list[float] = (0.0, 0.08),
+    selection_mode: str | None = None,
+    oracle_fric_coef_thresh: float = 0.4,
+    oracle_distance_weight: float = 20.0,
+    oracle_score_weight: float = 1.0,
+    use_graspnet_attribute_completion: bool = False,
+) -> PredictionVisualizationData:
+    frame = load_rgbd_frame(dataset_root=dataset_root, scene_id=scene_id, frame_id=frame_id, camera=camera)
+    if int(object_id) not in frame.object_ids:
+        raise ValueError(
+            f"object_id {int(object_id)} not present in frame {frame.scene_id}/{frame.frame_id}; available={frame.object_ids}"
+        )
+
+    scene_points_organized, valid_mask = depth_to_cloud(
+        depth=frame.depth,
+        camK=frame.camK,
+        depth_scale=frame.factor_depth,
+        organized=True,
+    )
+    object_crop = crop_object_from_frame(
+        frame=frame,
+        object_id=int(object_id),
+        points=scene_points_organized,
+        valid_mask=valid_mask,
+    )
+    sampling = clean_and_sample_points(
+        object_crop.points_local,
+        num_points=int(num_points),
+        colors=object_crop.colors,
+        outlier_method=str(outlier_method),
+        outlier_nb_neighbors=int(outlier_nb_neighbors),
+        outlier_std_ratio=float(outlier_std_ratio),
+        repeat_if_less=True,
+    )
+    sampled_points_local = np.asarray(sampling.points, dtype=np.float32)
+    sampled_points_camera = object_crop.points_cam[np.asarray(sampling.kept_indices, dtype=np.int64)]
+
+    selection_mode_value = str(
+        selection_mode if selection_mode is not None else ("evaluator" if evaluator_checkpoint is not None else "uniform")
+    )
+
+    oracle_grasps_17d_local = None
+    candidate_grasps_17d_camera = None
+    if selection_mode_value.lower() in GRASPNET_ORACLE_MODES or bool(use_graspnet_attribute_completion):
+        camera_gt_grasps = load_object_grasps_for_frame(
+            frame=frame,
+            object_id=int(object_id),
+            graspnet_root=dataset_root,
+            fric_coef_thresh=float(oracle_fric_coef_thresh),
+        )
+        local_gt_grasps = localize_object_grasps(camera_gt_grasps, object_crop)
+        oracle_grasps_17d_local = np.asarray(local_gt_grasps.grasp_group_array, dtype=np.float32)
+        candidate_grasps_17d_camera = np.asarray(camera_gt_grasps.grasp_group_array, dtype=np.float32)
+
+    torch_device = torch.device(str(device))
+    sampler = _instantiate_sampler_from_checkpoint(sampler_checkpoint, device=torch_device)
+    needs_evaluator = bool(use_gradient_refine) or selection_mode_value.lower() == "evaluator"
+    evaluator = _instantiate_evaluator_from_checkpoint(evaluator_checkpoint if needs_evaluator else None, device=torch_device)
+    refiner = None
+    if bool(use_gradient_refine):
+        if evaluator is None:
+            raise ValueError("prediction.use_gradient_refine=true requires prediction.evaluator_checkpoint")
+        refiner = GradientGraspRefiner(
+            evaluator,
+            num_steps=int(refiner_num_steps),
+            step_size=float(refiner_step_size),
+            translation_radius=float(refiner_translation_radius),
+            width_range=refiner_width_range,
+        )
+    policy = CVAE6DGraspPolicy(
+        sampler=sampler,
+        evaluator=evaluator,
+        refiner=refiner,
+        cfg={
+            "sampler": {"num_grasps_per_object": int(num_grasp_samples)},
+            "inference": {
+                "top_k": int(top_k),
+                "selection_mode": selection_mode_value,
+                "oracle": {
+                    "distance_weight": float(oracle_distance_weight),
+                    "score_weight": float(oracle_score_weight),
+                },
+                "nms": {"enabled": False},
+            },
+            "refiner": {"enabled": bool(use_gradient_refine), "width_range": list(refiner_width_range)},
+            "model": {
+                "gripper_depth": float(getattr(evaluator, "gripper_depth", DEFAULT_GRIPPER_DEPTH)),
+                "gripper_height": float(getattr(evaluator, "gripper_height", DEFAULT_GRIPPER_HEIGHT)),
+            },
+        },
+    )
+    points_tensor = torch.from_numpy(sampled_points_local).to(device=torch_device, dtype=torch.float32)
+    prediction = policy.predict_object_grasps_full(
+        points_local=points_tensor,
+        T_local_to_cam=object_crop.T_local_to_cam,
+        object_id=int(object_id),
+        candidate_grasps_17d=candidate_grasps_17d_camera,
+        oracle_grasps_17d_local=oracle_grasps_17d_local,
+    )
+
+    top_limit = min(int(top_k), int(prediction.top_grasps_local.shape[0]))
+    top_grasps_local = prediction.top_grasps_local[:top_limit]
+    top_scores = prediction.top_scores[:top_limit]
+    top_grasp_group_local = _grasp_repr_to_grasp_group(
+        top_grasps_local,
+        score=top_scores,
+        object_id=int(object_id),
+        gripper_depth=policy.gripper_depth,
+        gripper_height=policy.gripper_height,
+    )
+
+    best_local = prediction.grasps_local[:1]
+    best_scores = prediction.scores[:1]
+    best_camera = _grasp_repr_local_to_camera(best_local, object_crop.T_local_to_cam)
+    best_grasp_group_local = _grasp_repr_to_grasp_group(
+        best_local,
+        score=best_scores,
+        object_id=int(object_id),
+        gripper_depth=policy.gripper_depth,
+        gripper_height=policy.gripper_height,
+    )
+    best_grasp_group_camera = _grasp_repr_to_grasp_group(
+        best_camera,
+        score=best_scores,
+        object_id=int(object_id),
+        gripper_depth=policy.gripper_depth,
+        gripper_height=policy.gripper_height,
+    )
+
+    object_points_local_raw = np.asarray(object_crop.points_local, dtype=np.float32)
+    axes_scale = _estimate_axes_scale(object_points_local_raw)
+
+    return PredictionVisualizationData(
+        selection=PredictionSelection(
+            scene_id=frame.scene_id,
+            frame_id=frame.frame_id,
+            camera=frame.camera,
+            object_id=int(object_id),
+        ),
+        available_object_ids=list(frame.object_ids),
+        rgb=np.asarray(frame.rgb, dtype=np.uint8),
+        scene_points=np.asarray(scene_points_organized[valid_mask], dtype=np.float32),
+        object_points_local_raw=object_points_local_raw,
+        object_points_local_sampled=sampled_points_local,
+        object_points_camera_sampled=np.asarray(sampled_points_camera, dtype=np.float32),
+        num_scene_points=int(valid_mask.sum()),
+        num_object_points_raw=int(object_crop.num_points),
+        num_object_points_sampled=int(sampled_points_local.shape[0]),
+        scene_cloud_geometry=make_open3d_point_cloud(points=scene_points_organized, rgb=frame.rgb, valid_mask=valid_mask),
+        object_cloud_geometry=make_open3d_point_cloud(points=object_crop.points_local, rgb=object_crop.colors),
+        object_sampled_cloud_geometry=make_open3d_point_cloud(points=sampled_points_local, rgb=sampling.colors),
+        local_axes_geometry=_import_open3d()[0].geometry.TriangleMesh.create_coordinate_frame(size=float(axes_scale), origin=[0.0, 0.0, 0.0]),
+        top_grasp_group_local=top_grasp_group_local,
+        best_grasp_group_local=best_grasp_group_local,
+        best_grasp_group_camera=best_grasp_group_camera,
+        top_grasp_geometries_local=grasp_group_to_open3d_geometries(top_grasp_group_local),
+        best_grasp_geometries_local=grasp_group_to_open3d_geometries(best_grasp_group_local),
+        best_grasp_geometries_camera=grasp_group_to_open3d_geometries(best_grasp_group_camera),
+        prediction=prediction,
+        sampling=sampling,
+        prediction_source="refined" if bool(use_gradient_refine) else "sampler",
+        selection_mode=selection_mode_value,
+        gripper_depth=float(policy.gripper_depth),
+        gripper_height=float(policy.gripper_height),
+    )
+
+
+class PredictionPanelVisualizer:
+    def __init__(
+        self,
+        *,
+        dataset_root: str | Path,
+        camera: str,
+        scene_id: str | int,
+        frame_id: str | int,
+        object_id: int | None,
+        output_dir: str | Path,
+        sampler_checkpoint: str | Path,
+        evaluator_checkpoint: str | Path | None = None,
+        device: str = "cpu",
+        point_size: float = 2.0,
+        num_points: int = 1024,
+        num_grasp_samples: int = 64,
+        top_k: int = 10,
+        use_gradient_refine: bool = False,
+        outlier_method: str = "statistical",
+        outlier_nb_neighbors: int = 20,
+        outlier_std_ratio: float = 2.0,
+        refiner_num_steps: int = 10,
+        refiner_step_size: float = 0.005,
+        refiner_translation_radius: float = 0.2,
+        refiner_width_range: tuple[float, float] | list[float] = (0.0, 0.08),
+        selection_mode: str | None = None,
+        oracle_fric_coef_thresh: float = 0.4,
+        oracle_distance_weight: float = 20.0,
+        oracle_score_weight: float = 1.0,
+        use_graspnet_attribute_completion: bool = False,
+        scene_width: int = 1680,
+        scene_height: int = 980,
+        open_window: bool = False,
+    ) -> None:
+        _, gui, rendering = _import_open3d()
+        self._gui = gui
+        self._rendering = rendering
+        self.dataset_root = str(resolve_path(dataset_root))
+        self.camera = str(camera)
+        self.output_dir = resolve_path(output_dir)
+        assert self.output_dir is not None
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        self.sampler_checkpoint = str(resolve_path(sampler_checkpoint))
+        resolved_evaluator_checkpoint = resolve_path(evaluator_checkpoint)
+        self.evaluator_checkpoint = None if resolved_evaluator_checkpoint is None else str(resolved_evaluator_checkpoint)
+        self.device = str(device)
+        self.point_size = float(point_size)
+        self.num_points = int(num_points)
+        self.num_grasp_samples = int(num_grasp_samples)
+        self.top_k = int(top_k)
+        self.use_gradient_refine = bool(use_gradient_refine)
+        self.outlier_method = str(outlier_method)
+        self.outlier_nb_neighbors = int(outlier_nb_neighbors)
+        self.outlier_std_ratio = float(outlier_std_ratio)
+        self.refiner_num_steps = int(refiner_num_steps)
+        self.refiner_step_size = float(refiner_step_size)
+        self.refiner_translation_radius = float(refiner_translation_radius)
+        self.refiner_width_range = tuple(float(v) for v in refiner_width_range)
+        self.selection_mode = selection_mode
+        self.oracle_fric_coef_thresh = float(oracle_fric_coef_thresh)
+        self.oracle_distance_weight = float(oracle_distance_weight)
+        self.oracle_score_weight = float(oracle_score_weight)
+        self.use_graspnet_attribute_completion = bool(use_graspnet_attribute_completion)
+        self.open_window = bool(open_window)
+        self.scene_to_frames = list_scene_to_frames(self.dataset_root, self.camera)
+        if not self.scene_to_frames:
+            raise FileNotFoundError(f"no frames found for camera={self.camera} under dataset_root={self.dataset_root}")
+
+        requested_scene_id = normalize_scene_id(scene_id)
+        if requested_scene_id not in self.scene_to_frames:
+            requested_scene_id = next(iter(self.scene_to_frames))
+        requested_frame_id = normalize_frame_id(frame_id)
+        if requested_frame_id not in self.scene_to_frames[requested_scene_id]:
+            requested_frame_id = self.scene_to_frames[requested_scene_id][0]
+
+        self._suspend_callbacks = False
+        self.current_data: PredictionVisualizationData | None = None
+        self.current_message = ""
+
+        if not self.open_window:
+            raise RuntimeError(
+                "vis_prediction currently requires open_window=true to launch the interactive Open3D GUI. "
+                "This machine crashes inside Open3D window creation, so the window is disabled by default."
+            )
+        ok, reason = _can_create_open3d_window()
+        if not ok:
+            raise RuntimeError(
+                "Open3D GUI window creation is not available in the current environment. "
+                f"{reason}"
+            )
+
+        gui.Application.instance.initialize()
+        self.window = gui.Application.instance.create_window("Grasp6D Prediction Visualizer", int(scene_width), int(scene_height))
+        self.window.set_on_layout(self._on_layout)
+        self.window.set_on_close(self._on_close)
+
+        self._scene_material = self._make_point_material(point_size=self.point_size)
+        self._object_material = self._make_point_material(point_size=max(self.point_size + 0.5, 2.5))
+        self._mesh_material = self._make_mesh_material()
+
+        self._build_ui()
+        self._populate_scene_selector(requested_scene_id)
+        self._populate_frame_selector(requested_scene_id, requested_frame_id)
+        initial_object_id = self._resolve_initial_object_id(requested_scene_id, requested_frame_id, object_id)
+        self._load_current_selection(requested_scene_id, requested_frame_id, initial_object_id)
+
+    def _make_point_material(self, *, point_size: float):
+        material = self._rendering.MaterialRecord()
+        material.shader = "defaultUnlit"
+        material.point_size = float(point_size)
+        material.base_color = [1.0, 1.0, 1.0, 1.0]
+        return material
+
+    def _make_mesh_material(self):
+        material = self._rendering.MaterialRecord()
+        material.shader = "defaultLit"
+        return material
+
+    def _build_ui(self) -> None:
+        gui = self._gui
+        em = self.window.theme.font_size
+
+        self.controls = gui.Vert(6, gui.Margins(int(0.5 * em), int(0.4 * em), int(0.5 * em), int(0.4 * em)))
+        row = gui.Horiz(6)
+        row.add_child(gui.Label("Scene"))
+        self.scene_combo = gui.Combobox()
+        self.scene_combo.set_on_selection_changed(self._on_scene_changed)
+        row.add_child(self.scene_combo)
+        row.add_child(gui.Label("Frame"))
+        self.frame_combo = gui.Combobox()
+        self.frame_combo.set_on_selection_changed(self._on_frame_changed)
+        row.add_child(self.frame_combo)
+        row.add_child(gui.Label("Object"))
+        self.object_combo = gui.Combobox()
+        self.object_combo.set_on_selection_changed(self._on_object_changed)
+        row.add_child(self.object_combo)
+        self.reload_button = gui.Button("Reload")
+        self.reload_button.set_on_clicked(self._on_reload_clicked)
+        row.add_child(self.reload_button)
+        row.add_stretch()
+        self.controls.add_child(row)
+
+        self.info_label = gui.Label("")
+        self.controls.add_child(self.info_label)
+        self.window.add_child(self.controls)
+
+        self.scene_panel = _ViewPanel(self.window, "Scene Cloud", is_3d=True)
+        self.topk_panel = _ViewPanel(self.window, "Local Cloud + Top-K", is_3d=True)
+        self.best_local_panel = _ViewPanel(self.window, "Local Cloud + Best", is_3d=True)
+        self.best_scene_panel = _ViewPanel(self.window, "Scene Cloud + Best", is_3d=True)
+
+        for panel in (self.scene_panel, self.topk_panel, self.best_local_panel, self.best_scene_panel):
+            self.window.add_child(panel.header)
+            self.window.add_child(panel.content)
+
+        self.scene_panel.capture_button.set_on_clicked(lambda: self._capture_3d_panel(self.scene_panel, "prediction_scene"))
+        self.topk_panel.capture_button.set_on_clicked(lambda: self._capture_3d_panel(self.topk_panel, "prediction_topk"))
+        self.best_local_panel.capture_button.set_on_clicked(lambda: self._capture_3d_panel(self.best_local_panel, "prediction_best_local"))
+        self.best_scene_panel.capture_button.set_on_clicked(lambda: self._capture_3d_panel(self.best_scene_panel, "prediction_best_scene"))
+
+    def _on_layout(self, ctx) -> None:
+        gui = self._gui
+        rect = self.window.content_rect
+        em = ctx.theme.font_size
+        controls_height = int(np.ceil(4.6 * em))
+        self.controls.frame = gui.Rect(rect.x, rect.y, rect.width, min(controls_height, rect.height))
+
+        content_top = self.controls.frame.get_bottom()
+        content_height = max(0, rect.get_bottom() - content_top)
+        gap = int(0.35 * em)
+        left_width = max(0, (rect.width - gap) // 2)
+        top_height = max(0, (content_height - gap) // 2)
+
+        top_left = gui.Rect(rect.x, content_top, left_width, top_height)
+        top_right = gui.Rect(rect.x + left_width + gap, content_top, rect.get_right() - (rect.x + left_width + gap), top_height)
+        bottom_left = gui.Rect(rect.x, content_top + top_height + gap, left_width, rect.get_bottom() - (content_top + top_height + gap))
+        bottom_right = gui.Rect(
+            rect.x + left_width + gap,
+            content_top + top_height + gap,
+            rect.get_right() - (rect.x + left_width + gap),
+            rect.get_bottom() - (content_top + top_height + gap),
+        )
+
+        self.scene_panel.set_frame(top_left)
+        self.topk_panel.set_frame(top_right)
+        self.best_local_panel.set_frame(bottom_left)
+        self.best_scene_panel.set_frame(bottom_right)
+
+    def _on_close(self) -> bool:
+        self._gui.Application.instance.quit()
+        return True
+
+    def _populate_scene_selector(self, selected_scene_id: str) -> None:
+        self._suspend_callbacks = True
+        try:
+            self.scene_combo.clear_items()
+            for scene_name in self.scene_to_frames.keys():
+                self.scene_combo.add_item(scene_name)
+            self.scene_combo.selected_text = selected_scene_id
+        finally:
+            self._suspend_callbacks = False
+
+    def _populate_frame_selector(self, scene_id: str, selected_frame_id: str) -> None:
+        self._suspend_callbacks = True
+        try:
+            self.frame_combo.clear_items()
+            for frame_name in self.scene_to_frames[scene_id]:
+                self.frame_combo.add_item(frame_name)
+            self.frame_combo.selected_text = selected_frame_id
+        finally:
+            self._suspend_callbacks = False
+
+    def _populate_object_selector(self, object_ids: list[int], selected_object_id: int) -> None:
+        self._suspend_callbacks = True
+        try:
+            self.object_combo.clear_items()
+            for current_object_id in object_ids:
+                self.object_combo.add_item(str(int(current_object_id)))
+            self.object_combo.selected_text = str(int(selected_object_id))
+        finally:
+            self._suspend_callbacks = False
+
+    def _resolve_initial_object_id(self, scene_id: str, frame_id: str, requested_object_id: int | None) -> int:
+        frame = load_rgbd_frame(self.dataset_root, scene_id, frame_id, self.camera)
+        if requested_object_id is not None and int(requested_object_id) in frame.object_ids:
+            return int(requested_object_id)
+        return int(frame.object_ids[0])
+
+    def _set_info(self, text: str) -> None:
+        self.current_message = text
+        self.info_label.text = text
+
+    def _get_selected_scene_id(self) -> str:
+        return normalize_scene_id(self.scene_combo.selected_text)
+
+    def _get_selected_frame_id(self) -> str:
+        return normalize_frame_id(self.frame_combo.selected_text)
+
+    def _get_selected_object_id(self) -> int:
+        return int(self.object_combo.selected_text)
+
+    def _load_current_selection(self, scene_id: str, frame_id: str, object_id: int) -> None:
+        data = prepare_prediction_visualization_data(
+            dataset_root=self.dataset_root,
+            scene_id=scene_id,
+            frame_id=frame_id,
+            object_id=object_id,
+            camera=self.camera,
+            sampler_checkpoint=self.sampler_checkpoint,
+            evaluator_checkpoint=self.evaluator_checkpoint,
+            device=self.device,
+            num_points=self.num_points,
+            num_grasp_samples=self.num_grasp_samples,
+            top_k=self.top_k,
+            use_gradient_refine=self.use_gradient_refine,
+            outlier_method=self.outlier_method,
+            outlier_nb_neighbors=self.outlier_nb_neighbors,
+            outlier_std_ratio=self.outlier_std_ratio,
+            refiner_num_steps=self.refiner_num_steps,
+            refiner_step_size=self.refiner_step_size,
+            refiner_translation_radius=self.refiner_translation_radius,
+            refiner_width_range=self.refiner_width_range,
+            selection_mode=self.selection_mode,
+            oracle_fric_coef_thresh=self.oracle_fric_coef_thresh,
+            oracle_distance_weight=self.oracle_distance_weight,
+            oracle_score_weight=self.oracle_score_weight,
+            use_graspnet_attribute_completion=self.use_graspnet_attribute_completion,
+        )
+        self.current_data = data
+        self._populate_object_selector(data.available_object_ids, data.selection.object_id)
+        self._update_panels(data)
+        self._set_info(
+            f"{data.selection.scene_id}/{data.selection.frame_id}  object={data.selection.object_id}  "
+            f"scene_pts={data.num_scene_points}  raw_crop={data.num_object_points_raw}  sampled={data.num_object_points_sampled}  "
+            f"source={data.prediction_source}  selection={data.selection_mode}  best_score={float(data.prediction.scores[0]):.4f}"
+        )
+
+    def _on_scene_changed(self, value: str, index: int) -> None:
+        if self._suspend_callbacks:
+            return
+        scene_id = normalize_scene_id(value)
+        frame_id = self.scene_to_frames[scene_id][0]
+        self._populate_frame_selector(scene_id, frame_id)
+        self._load_current_selection(scene_id, frame_id, self._resolve_initial_object_id(scene_id, frame_id, None))
+
+    def _on_frame_changed(self, value: str, index: int) -> None:
+        if self._suspend_callbacks:
+            return
+        scene_id = self._get_selected_scene_id()
+        frame_id = normalize_frame_id(value)
+        self._load_current_selection(scene_id, frame_id, self._resolve_initial_object_id(scene_id, frame_id, None))
+
+    def _on_object_changed(self, value: str, index: int) -> None:
+        if self._suspend_callbacks or self.current_data is None:
+            return
+        self._load_current_selection(self._get_selected_scene_id(), self._get_selected_frame_id(), int(value))
+
+    def _on_reload_clicked(self) -> None:
+        self._load_current_selection(self._get_selected_scene_id(), self._get_selected_frame_id(), self._get_selected_object_id())
+
+    def _update_panels(self, data: PredictionVisualizationData) -> None:
+        self.scene_panel.clear_scene()
+        self.scene_panel.add_geometry("scene_cloud", data.scene_cloud_geometry, self._scene_material)
+        self.scene_panel.setup_camera(data.scene_points)
+        self.scene_panel.set_show_axes(False)
+        self.scene_panel.set_title(f"Scene Cloud  points={data.num_scene_points}")
+
+        self.topk_panel.clear_scene()
+        self.topk_panel.add_geometry("topk_object_cloud", data.object_sampled_cloud_geometry, self._object_material)
+        self.topk_panel.add_geometry("topk_axes", data.local_axes_geometry, self._mesh_material)
+        topk_points = [data.object_points_local_sampled]
+        for idx, geometry in enumerate(data.top_grasp_geometries_local):
+            self.topk_panel.add_geometry(f"topk_grasp_{idx:03d}", geometry, self._mesh_material)
+            topk_points.append(np.asarray(geometry.vertices, dtype=np.float32))
+        self.topk_panel.setup_camera(np.concatenate(topk_points, axis=0), center=np.zeros(3, dtype=np.float32))
+        self.topk_panel.set_show_axes(False)
+        self.topk_panel.set_title(
+            f"Local Cloud + Top-K {data.prediction_source}  shown={len(data.top_grasp_geometries_local)}"
+        )
+
+        self.best_local_panel.clear_scene()
+        self.best_local_panel.add_geometry("best_local_cloud", data.object_sampled_cloud_geometry, self._object_material)
+        self.best_local_panel.add_geometry("best_local_axes", data.local_axes_geometry, self._mesh_material)
+        best_local_points = [data.object_points_local_sampled]
+        for idx, geometry in enumerate(data.best_grasp_geometries_local):
+            self.best_local_panel.add_geometry(f"best_local_grasp_{idx:03d}", geometry, self._mesh_material)
+            best_local_points.append(np.asarray(geometry.vertices, dtype=np.float32))
+        self.best_local_panel.setup_camera(np.concatenate(best_local_points, axis=0), center=np.zeros(3, dtype=np.float32))
+        self.best_local_panel.set_show_axes(False)
+        self.best_local_panel.set_title(f"Local Cloud + Best {data.prediction_source}  score={float(data.prediction.scores[0]):.4f}")
+
+        self.best_scene_panel.clear_scene()
+        self.best_scene_panel.add_geometry("best_scene_cloud", data.scene_cloud_geometry, self._scene_material)
+        best_scene_points = [data.scene_points]
+        for idx, geometry in enumerate(data.best_grasp_geometries_camera):
+            self.best_scene_panel.add_geometry(f"best_scene_grasp_{idx:03d}", geometry, self._mesh_material)
+            best_scene_points.append(np.asarray(geometry.vertices, dtype=np.float32))
+        self.best_scene_panel.setup_camera(np.concatenate(best_scene_points, axis=0))
+        self.best_scene_panel.set_show_axes(False)
+        self.best_scene_panel.set_title(f"Scene Cloud + Best {data.prediction_source}  object={data.selection.object_id}")
+
+    def _capture_3d_panel(self, panel: _ViewPanel, suffix: str) -> None:
+        if self.current_data is None:
+            return
+        sel = self.current_data.selection
+        output_path = self.output_dir / f"{_selection_stem(sel.scene_id, sel.frame_id, sel.object_id, suffix)}.png"
+        panel.capture(output_path, self._on_capture_done)
+
+    def _on_capture_done(self, saved_path: str) -> None:
+        self._set_info(f"{self.current_message}  |  saved {Path(saved_path).name}")
+
+    def run(self) -> None:
+        self._gui.Application.instance.run()
+
+
+__all__ = [
+    "PredictionPanelVisualizer",
+    "PredictionVisualizationData",
+    "prepare_prediction_visualization_data",
+]

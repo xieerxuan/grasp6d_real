@@ -2,18 +2,75 @@ from __future__ import annotations
 
 import json
 import math
+import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import torch
 from hydra.utils import instantiate
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 from torch.nn.utils import clip_grad_norm_
-from torch.utils.data import DataLoader, Subset
+from torch.utils.data import BatchSampler, DataLoader, Subset
 
 from grasp6d_real.dataset import EvaluatorDataset, grasp_batch_collate
 from grasp6d_real.model.evaluator import CVAEGraspEvaluator, EvaluatorLoss
 from grasp6d_real.workspace.base_workspace import BaseWorkspace
+
+
+class ShardBatchSampler(BatchSampler):
+    """Batch sampler that randomizes shard order while keeping reads local."""
+
+    def __init__(
+        self,
+        dataset: EvaluatorDataset,
+        *,
+        batch_size: int,
+        shuffle: bool,
+        seed: int,
+        drop_last: bool = False,
+    ) -> None:
+        self.dataset = dataset
+        self.batch_size = int(batch_size)
+        self.shuffle = bool(shuffle)
+        self.seed = int(seed)
+        self.drop_last = bool(drop_last)
+        self.epoch = 0
+        self._groups = self._build_groups()
+
+    def _build_groups(self) -> list[list[int]]:
+        groups_by_shard: dict[tuple[int, str], list[int]] = {}
+        for index, record in enumerate(self.dataset.records):
+            groups_by_shard.setdefault((int(record.shard_id), record.shard_path), []).append(index)
+        return [groups_by_shard[key] for key in sorted(groups_by_shard)]
+
+    def __iter__(self):
+        rng = np.random.default_rng(self.seed + self.epoch)
+        group_order = np.arange(len(self._groups))
+        if self.shuffle:
+            rng.shuffle(group_order)
+
+        for group_index in group_order:
+            indices = list(self._groups[int(group_index)])
+            if self.shuffle:
+                rng.shuffle(indices)
+            batch: list[int] = []
+            for index in indices:
+                batch.append(int(index))
+                if len(batch) == self.batch_size:
+                    yield batch
+                    batch = []
+            if batch and not self.drop_last:
+                yield batch
+
+    def __len__(self) -> int:
+        if self.drop_last:
+            return sum(len(group) // self.batch_size for group in self._groups)
+        return sum(math.ceil(len(group) / self.batch_size) for group in self._groups)
+
+    def set_epoch(self, epoch: int) -> None:
+        self.epoch = int(epoch)
 
 
 class TrainCVAEEvaluatorWorkspace(BaseWorkspace):
@@ -35,14 +92,136 @@ class TrainCVAEEvaluatorWorkspace(BaseWorkspace):
         self.global_step = 0
         self.start_epoch = 1
         self.total_train_steps = 0
+        self.wandb_run: Any | None = None
+        self.resume_checkpoint_path: Path | None = None
+        self.wandb_run_id_path = self.output_dir / "wandb_run_id.txt"
+        self._tqdm_unavailable_warned = False
 
     def setup(self) -> None:
+        self._prepare_output_dir()
         super().setup()
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         self._build_components()
-        resume_path = self.cfg.checkpoint.get("resume_path")
+        self._setup_wandb()
+        if self.resume_checkpoint_path is not None:
+            self._load_checkpoint(self.resume_checkpoint_path)
+
+    def _prepare_output_dir(self) -> None:
+        checkpoint_cfg = self.cfg.checkpoint
+        overwrite = bool(checkpoint_cfg.get("overwrite", False))
+        if overwrite:
+            if self.output_dir.exists():
+                self.logger.info("checkpoint.overwrite=true; removing existing output_dir=%s", self.output_dir)
+                shutil.rmtree(self.output_dir)
+            return
+
+        resume_path = checkpoint_cfg.get("resume_path")
         if resume_path:
-            self._load_checkpoint(Path(str(resume_path)))
+            self.resume_checkpoint_path = Path(str(resume_path)).expanduser()
+            return
+
+        has_content = self.output_dir.exists() and any(self.output_dir.iterdir())
+        latest_checkpoint = self.checkpoint_dir / "latest.pt"
+        if latest_checkpoint.is_file():
+            self.resume_checkpoint_path = latest_checkpoint
+            return
+
+        if has_content:
+            raise FileExistsError(
+                f"output_dir already has content but no checkpoint was found at {latest_checkpoint}. "
+                "Set checkpoint.overwrite=true to delete it and train from scratch, or set "
+                "checkpoint.resume_path to an explicit checkpoint."
+            )
+
+    def _logging_cfg(self) -> DictConfig:
+        logging_cfg = self.cfg.get("logging")
+        return logging_cfg if isinstance(logging_cfg, DictConfig) else OmegaConf.create({})
+
+    def _progress_enabled(self) -> bool:
+        return bool(self._logging_cfg().get("progress_bar", True))
+
+    def _setup_wandb(self) -> None:
+        wandb_cfg = self._logging_cfg().get("wandb", {})
+        if not bool(wandb_cfg.get("enabled", False)):
+            return
+
+        try:
+            import wandb
+        except ImportError as exc:
+            raise ImportError(
+                "wandb logging is enabled, but the wandb package is not installed. "
+                "Install wandb or run with logging.wandb.enabled=false."
+            ) from exc
+
+        init_kwargs: dict[str, Any] = {
+            "project": str(wandb_cfg.get("project", "grasp6d-real")),
+            "name": str(wandb_cfg.get("name", self.name)),
+            "dir": str(self.output_dir),
+            "config": OmegaConf.to_container(self.cfg, resolve=True),
+        }
+        entity = wandb_cfg.get("entity")
+        if entity:
+            init_kwargs["entity"] = str(entity)
+        mode = wandb_cfg.get("mode")
+        if mode:
+            init_kwargs["mode"] = str(mode)
+        tags = wandb_cfg.get("tags")
+        if tags:
+            init_kwargs["tags"] = list(tags)
+        run_id = wandb_cfg.get("id")
+        if not run_id and self.wandb_run_id_path.is_file():
+            run_id = self.wandb_run_id_path.read_text(encoding="utf-8").strip()
+        if run_id:
+            init_kwargs["id"] = str(run_id)
+            init_kwargs["resume"] = str(wandb_cfg.get("resume", "allow"))
+        console = self._normalize_wandb_console(wandb_cfg.get("console", "off"))
+        if console:
+            settings_cls = getattr(wandb, "Settings", None)
+            if settings_cls is not None:
+                init_kwargs["settings"] = settings_cls(console=console)
+
+        self.wandb_run = wandb.init(**init_kwargs)
+        active_run_id = getattr(self.wandb_run, "id", None) if self.wandb_run is not None else None
+        if active_run_id:
+            self.wandb_run_id_path.write_text(str(active_run_id), encoding="utf-8")
+        if self.wandb_run is not None:
+            self.wandb_run.define_metric("global_step")
+            self.wandb_run.define_metric("epoch")
+            self.wandb_run.define_metric("train/*", step_metric="global_step")
+            self.wandb_run.define_metric("val/*", step_metric="epoch")
+            self.wandb_run.define_metric("monitor/*", step_metric="epoch")
+        self.logger.info("wandb logging enabled project=%s name=%s", init_kwargs["project"], init_kwargs["name"])
+
+    @staticmethod
+    def _normalize_wandb_console(value: Any) -> str | None:
+        if value is None:
+            return None
+        if isinstance(value, bool):
+            return "auto" if value else "off"
+
+        console = str(value).strip()
+        if not console:
+            return None
+
+        normalized = console.lower()
+        aliases = {
+            "false": "off",
+            "0": "off",
+            "no": "off",
+            "none": "off",
+            "null": "off",
+            "true": "auto",
+            "1": "auto",
+            "yes": "auto",
+        }
+        normalized = aliases.get(normalized, normalized)
+        valid_values = {"auto", "off", "wrap", "redirect", "wrap_raw", "wrap_emu"}
+        if normalized not in valid_values:
+            raise ValueError(
+                "logging.wandb.console must be one of "
+                f"{sorted(valid_values)}, or a boolean-compatible value; got {value!r}"
+            )
+        return normalized
 
     def _build_components(self) -> None:
         self.train_loader = self._build_dataloader(split="train", shuffle=True)
@@ -65,6 +244,7 @@ class TrainCVAEEvaluatorWorkspace(BaseWorkspace):
             split=dataset_split,
             camera=self.cfg.dataset.get("camera"),
             seed=int(self.cfg.workspace.get("seed", 0)),
+            max_cached_shards=int(train_cfg.get("max_cached_shards", 2)),
             negative_ratio=float(self.cfg.dataset.get("negative_ratio", 0.5)),
             hard_negative_ratio=float(self.cfg.dataset.get("hard_negative_ratio", 0.5)),
             translation_noise_scale=float(self.cfg.dataset.get("translation_noise_scale", 0.015)),
@@ -76,13 +256,37 @@ class TrainCVAEEvaluatorWorkspace(BaseWorkspace):
             limit = max(int(train_cfg.get("overfit_num_samples", 16)), 1)
             dataset = Subset(dataset, list(range(min(len(dataset), limit))))
 
+        use_shard_batch_sampler = (
+            bool(train_cfg.get("shard_batch_sampler", True))
+            and not bool(train_cfg.get("overfit", False))
+            and isinstance(dataset, EvaluatorDataset)
+        )
+        num_workers = int(train_cfg.num_workers)
+        dataloader_kwargs = {
+            "num_workers": num_workers,
+            "collate_fn": grasp_batch_collate,
+            "persistent_workers": bool(train_cfg.get("persistent_workers", False)) and num_workers > 0,
+        }
+        if use_shard_batch_sampler:
+            batch_sampler = ShardBatchSampler(
+                dataset,
+                batch_size=int(train_cfg.batch_size),
+                shuffle=shuffle,
+                seed=int(self.cfg.workspace.get("seed", 0)) + (0 if split == "train" else 100000),
+                drop_last=False,
+            )
+            return DataLoader(
+                dataset,
+                batch_sampler=batch_sampler,
+                **dataloader_kwargs,
+            )
+
         return DataLoader(
             dataset,
             batch_size=int(train_cfg.batch_size),
             shuffle=bool(shuffle and not bool(train_cfg.get("overfit", False))),
-            num_workers=int(train_cfg.num_workers),
-            collate_fn=grasp_batch_collate,
             drop_last=False,
+            **dataloader_kwargs,
         )
 
     def _build_model(self) -> CVAEGraspEvaluator:
@@ -188,13 +392,100 @@ class TrainCVAEEvaluatorWorkspace(BaseWorkspace):
             output[key] = float(sum(values) / len(values)) if values else float("nan")
         return output
 
-    def _run_epoch(self, loader: DataLoader, *, train: bool, epoch: int) -> dict[str, float]:
+    def _make_epoch_progress(self, *, epoch: int, total_batches: int):
+        if not self._progress_enabled():
+            return None
+
+        try:
+            from tqdm import tqdm
+        except ImportError:
+            if not self._tqdm_unavailable_warned:
+                self.logger.warning("tqdm is not installed; progress bar is disabled")
+                self._tqdm_unavailable_warned = True
+            return None
+
+        max_epochs = int(self.cfg.train.max_epochs)
+        return tqdm(
+            total=total_batches,
+            desc=f"epoch {epoch}/{max_epochs}",
+            dynamic_ncols=True,
+            leave=True,
+            position=0,
+            file=sys.stdout,
+            mininterval=0.5,
+            ascii=True,
+        )
+
+    @staticmethod
+    def _format_live_progress(phase: str, metrics: dict[str, float], *, global_step: int) -> str:
+        prefix = "tr" if phase == "train" else "val"
+        parts = [
+            f"{prefix}_loss={metrics.get(f'{phase}/loss', float('nan')):.5f}",
+            f"acc={metrics.get(f'{phase}/accuracy', float('nan')):.4f}",
+            f"auc={metrics.get(f'{phase}/auc', float('nan')):.4f}",
+            f"pos={metrics.get(f'{phase}/positive_rate', float('nan')):.4f}",
+            f"score={metrics.get(f'{phase}/score_mean', float('nan')):.4f}",
+        ]
+        if phase == "train":
+            parts.append(f"lr={metrics.get('train/lr', float('nan')):.2e}")
+            parts.append(f"step={global_step}")
+        return " ".join(parts)
+
+    def _update_live_progress(
+        self,
+        progress: Any | None,
+        *,
+        phase: str,
+        batch_idx: int,
+        total_batches: int,
+        metrics: list[dict[str, float]],
+    ) -> None:
+        if progress is None:
+            return
+        if progress.total is not None and progress.n >= progress.total:
+            return
+
+        log_interval = max(int(self.cfg.train.get("log_interval", 1)), 1)
+        if batch_idx % log_interval != 0 and batch_idx != total_batches:
+            return
+
+        progress.set_postfix_str(
+            self._format_live_progress(phase, self._mean_metrics(metrics), global_step=self.global_step),
+            refresh=True,
+        )
+
+    @staticmethod
+    def _format_epoch_progress(
+        *,
+        train_metrics: dict[str, float],
+        val_metrics: dict[str, float],
+        best_metric: float,
+    ) -> str:
+        parts = [f"train_loss={train_metrics.get('train/loss', float('nan')):.6f}"]
+        if val_metrics:
+            parts.append(f"val_loss={val_metrics.get('val/loss', float('nan')):.6f}")
+        if math.isfinite(best_metric):
+            parts.append(f"best={best_metric:.6f}")
+        else:
+            parts.append("best=n/a")
+        return " ".join(parts)
+
+    def _wandb_log(self, metrics: dict[str, float], *, step: int | None = None) -> None:
+        if self.wandb_run is None:
+            return
+        self.wandb_run.log(metrics, step=step)
+
+    def _run_epoch(self, loader: DataLoader, *, train: bool, epoch: int, progress: Any | None = None) -> dict[str, float]:
         assert self.model is not None
         assert self.optimizer is not None
         phase = "train" if train else "val"
         self.model.train(mode=train)
         metrics: list[dict[str, float]] = []
+        batch_sampler = getattr(loader, "batch_sampler", None)
+        if isinstance(batch_sampler, ShardBatchSampler):
+            batch_sampler.set_epoch(epoch)
 
+        total_batches = len(loader)
         for batch_idx, raw_batch in enumerate(loader, start=1):
             batch = self._move_batch_to_device(raw_batch, self.device)
             if train:
@@ -224,7 +515,20 @@ class TrainCVAEEvaluatorWorkspace(BaseWorkspace):
                 metric["train/lr"] = float(self.optimizer.param_groups[0]["lr"])
             metrics.append(metric)
 
-            if train and batch_idx % int(self.cfg.train.log_interval) == 0:
+            if train:
+                self._wandb_log({"global_step": float(self.global_step), "epoch": float(epoch), **metric}, step=self.global_step)
+
+            if progress is not None:
+                progress.update(1)
+            self._update_live_progress(
+                progress,
+                phase=phase,
+                batch_idx=batch_idx,
+                total_batches=total_batches,
+                metrics=metrics,
+            )
+
+            if progress is None and train and batch_idx % int(self.cfg.train.log_interval) == 0:
                 self.logger.info(
                     "epoch=%d step=%d %s loss=%.6f acc=%.4f auc=%s pos=%.4f score=%.4f lr=%.8f",
                     epoch,
@@ -309,42 +613,76 @@ class TrainCVAEEvaluatorWorkspace(BaseWorkspace):
         last_train_metrics: dict[str, float] = {}
         last_val_metrics: dict[str, float] = {}
 
-        for epoch in range(self.start_epoch, max_epochs + 1):
-            train_metrics = self._run_epoch(self.train_loader, train=True, epoch=epoch)
-            last_train_metrics = train_metrics
-            combined_metrics = {"epoch": float(epoch), **train_metrics}
+        try:
+            for epoch in range(self.start_epoch, max_epochs + 1):
+                run_validation = epoch % val_interval == 0
+                total_batches = len(self.train_loader) + (len(self.val_loader) if run_validation else 0)
+                progress = self._make_epoch_progress(epoch=epoch, total_batches=total_batches)
+                try:
+                    train_metrics = self._run_epoch(self.train_loader, train=True, epoch=epoch, progress=progress)
+                    last_train_metrics = train_metrics
+                    combined_metrics = {"epoch": float(epoch), **train_metrics}
 
-            if epoch % val_interval == 0:
-                val_metrics = self._run_epoch(self.val_loader, train=False, epoch=epoch)
-                last_val_metrics = val_metrics
-                combined_metrics.update(val_metrics)
-                monitor_value = float(val_metrics[monitor_name])
-            else:
-                monitor_value = float(train_metrics.get("train/loss", 0.0))
+                    if run_validation:
+                        val_metrics = self._run_epoch(self.val_loader, train=False, epoch=epoch, progress=progress)
+                        last_val_metrics = val_metrics
+                        combined_metrics.update(val_metrics)
+                        monitor_value = float(val_metrics[monitor_name])
+                    else:
+                        monitor_value = float(train_metrics.get("train/loss", 0.0))
 
-            if last_val_metrics and self._monitor_improved(monitor_value):
-                self.best_metric = monitor_value
-                self.best_epoch = epoch
-                self._save_checkpoint("best.pt", epoch=epoch, metrics=combined_metrics)
+                    self._write_metrics(combined_metrics)
+                    self._save_epoch_checkpoints(epoch=epoch, metrics=combined_metrics)
 
-            self._write_metrics(combined_metrics)
-            self._save_epoch_checkpoints(epoch=epoch, metrics=combined_metrics)
+                    if run_validation and self._monitor_improved(monitor_value):
+                        self.best_metric = monitor_value
+                        self.best_epoch = epoch
+                        self._save_checkpoint("best.pt", epoch=epoch, metrics=combined_metrics)
 
-            self.logger.info(
-                "epoch=%d train_loss=%.6f val_loss=%s best=%s",
-                epoch,
-                train_metrics.get("train/loss", float("nan")),
-                f"{last_val_metrics.get('val/loss', float('nan')):.6f}" if last_val_metrics else "n/a",
-                f"{self.best_metric:.6f}" if math.isfinite(self.best_metric) else "n/a",
-            )
+                    wandb_metrics = {
+                        **combined_metrics,
+                        "global_step": float(self.global_step),
+                        "monitor/value": monitor_value,
+                        "monitor/best": float(self.best_metric),
+                    }
+                    if self.best_epoch is not None:
+                        wandb_metrics["monitor/best_epoch"] = float(self.best_epoch)
+                    self._wandb_log(wandb_metrics, step=self.global_step)
 
-        summary = self.summary()
-        summary["train"] = {
-            "epochs": max_epochs,
-            "global_step": self.global_step,
-            "best_metric": self.best_metric,
-            "best_epoch": self.best_epoch,
-            "last_train_metrics": last_train_metrics,
-            "last_val_metrics": last_val_metrics,
-        }
-        return summary
+                    if progress is not None:
+                        progress.set_postfix_str(
+                            self._format_epoch_progress(
+                                train_metrics=last_train_metrics,
+                                val_metrics=last_val_metrics if run_validation else {},
+                                best_metric=self.best_metric,
+                            ),
+                            refresh=False,
+                        )
+                        progress.close()
+                    else:
+                        self.logger.info(
+                            "epoch=%d train_loss=%.6f val_loss=%s best=%s",
+                            epoch,
+                            train_metrics.get("train/loss", float("nan")),
+                            f"{last_val_metrics.get('val/loss', float('nan')):.6f}" if last_val_metrics else "n/a",
+                            f"{self.best_metric:.6f}" if math.isfinite(self.best_metric) else "n/a",
+                        )
+                except Exception:
+                    if progress is not None:
+                        progress.close()
+                    raise
+
+            summary = self.summary()
+            summary["train"] = {
+                "epochs": max_epochs,
+                "global_step": self.global_step,
+                "best_metric": self.best_metric,
+                "best_epoch": self.best_epoch,
+                "last_train_metrics": last_train_metrics,
+                "last_val_metrics": last_val_metrics,
+            }
+            return summary
+        finally:
+            if self.wandb_run is not None:
+                self.wandb_run.finish()
+                self.wandb_run = None

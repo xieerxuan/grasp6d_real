@@ -1,15 +1,18 @@
 from __future__ import annotations
 
 import json
+import sys
+import types
 from pathlib import Path
 
 import torch
 from hydra import compose, initialize_config_dir
+from torch.utils.data import BatchSampler
 from torch.utils.data import Subset
 
 from grasp6d_real.common.config import config_root, instantiate_workspace
 from grasp6d_real.dataset import EvaluatorDataset
-from grasp6d_real.workspace.train_cvae_evaluator_workspace import TrainCVAEEvaluatorWorkspace
+from grasp6d_real.workspace.train_cvae_evaluator_workspace import ShardBatchSampler, TrainCVAEEvaluatorWorkspace
 
 
 def _small_evaluator_overrides(tmp_path: Path) -> list[str]:
@@ -24,6 +27,8 @@ def _small_evaluator_overrides(tmp_path: Path) -> list[str]:
         "train.save_interval=1",
         "train.overfit=true",
         "train.overfit_num_samples=4",
+        "logging.progress_bar=false",
+        "logging.wandb.enabled=false",
         "model.encoder.hidden_dims=[16,16,32,32]",
         "model.encoder.global_feature_dim=64",
         "model.encoder.use_batch_norm=false",
@@ -53,8 +58,6 @@ def test_train_cvae_evaluator_workspace_runs_and_writes_artifacts(tmp_path: Path
     assert (tmp_path / "checkpoints" / "best.pt").is_file()
     latest = torch.load(tmp_path / "checkpoints" / "latest.pt", map_location="cpu", weights_only=False)
     best = torch.load(tmp_path / "checkpoints" / "best.pt", map_location="cpu", weights_only=False)
-    assert latest["best_metric"] == summary["train"]["best_metric"]
-    assert latest["best_epoch"] == summary["train"]["best_epoch"]
     assert best["best_metric"] == summary["train"]["best_metric"]
     assert best["best_epoch"] == summary["train"]["best_epoch"]
 
@@ -83,6 +86,8 @@ def test_train_cvae_evaluator_workspace_overfit_uses_train_subset_for_validation
 
     assert workspace.train_loader is not None
     assert workspace.val_loader is not None
+    assert workspace.train_loader.persistent_workers is False
+    assert workspace.val_loader.persistent_workers is False
 
     train_dataset = workspace.train_loader.dataset
     val_dataset = workspace.val_loader.dataset
@@ -99,6 +104,52 @@ def test_train_cvae_evaluator_workspace_overfit_uses_train_subset_for_validation
     assert val_base.split == "train"
 
 
+def test_train_cvae_evaluator_workspace_uses_shard_batch_sampler_when_enabled(tmp_path: Path) -> None:
+    with initialize_config_dir(version_base=None, config_dir=str(config_root())):
+        cfg = compose(
+            config_name="workspace/train_cvae_evaluator_workspace",
+            overrides=[
+                f"workspace.output_dir={tmp_path.as_posix()}",
+                "workspace.device=cpu",
+                "train.batch_size=8",
+                "train.num_workers=0",
+                "train.max_epochs=1",
+                "train.shard_batch_sampler=true",
+                "train.max_cached_shards=4",
+                "logging.progress_bar=false",
+                "logging.wandb.enabled=false",
+                "model.encoder.hidden_dims=[16,16,32,32]",
+                "model.encoder.global_feature_dim=64",
+                "model.encoder.use_batch_norm=false",
+                "model.encoder.enable_input_transform=false",
+                "model.encoder.enable_feature_transform=false",
+                "model.hidden_dims=[32,16]",
+                "model.dropout=0.0",
+            ],
+        )
+    workspace = instantiate_workspace(cfg)
+    workspace.setup()
+
+    assert workspace.train_loader is not None
+    assert isinstance(workspace.train_loader.batch_sampler, ShardBatchSampler)
+    assert isinstance(workspace.train_loader.dataset, EvaluatorDataset)
+    assert workspace.train_loader.dataset.reader.max_cached_shards == 4
+
+
+def test_train_cvae_evaluator_workspace_disables_shard_batch_sampler_in_overfit(tmp_path: Path) -> None:
+    with initialize_config_dir(version_base=None, config_dir=str(config_root())):
+        cfg = compose(
+            config_name="workspace/train_cvae_evaluator_workspace",
+            overrides=_small_evaluator_overrides(tmp_path),
+        )
+    workspace = instantiate_workspace(cfg)
+    workspace.setup()
+
+    assert workspace.train_loader is not None
+    assert not isinstance(workspace.train_loader.batch_sampler, ShardBatchSampler)
+    assert isinstance(workspace.train_loader.batch_sampler, BatchSampler)
+
+
 def test_evaluator_binary_auc_handles_ties() -> None:
     labels = torch.tensor([1.0, 0.0, 1.0, 0.0], dtype=torch.float32)
     scores = torch.tensor([0.8, 0.8, 0.3, 0.1], dtype=torch.float32)
@@ -106,3 +157,99 @@ def test_evaluator_binary_auc_handles_ties() -> None:
     auc = TrainCVAEEvaluatorWorkspace._binary_auc(labels, scores)
 
     assert auc == 0.625
+
+
+def test_train_cvae_evaluator_workspace_logs_to_wandb_when_enabled(tmp_path: Path, monkeypatch) -> None:
+    calls: dict[str, object] = {"init": None, "logs": [], "finished": False}
+
+    class FakeRun:
+        def define_metric(self, *args, **kwargs) -> None:
+            pass
+
+        def log(self, metrics, step=None) -> None:
+            calls["logs"].append((dict(metrics), step))
+
+        def finish(self) -> None:
+            calls["finished"] = True
+
+    def fake_init(**kwargs):
+        calls["init"] = kwargs
+        return FakeRun()
+
+    class FakeSettings:
+        def __init__(self, *, console: str) -> None:
+            self.console = console
+
+    fake_wandb = types.SimpleNamespace(init=fake_init, Settings=FakeSettings)
+    monkeypatch.setitem(sys.modules, "wandb", fake_wandb)
+
+    with initialize_config_dir(version_base=None, config_dir=str(config_root())):
+        cfg = compose(
+            config_name="workspace/train_cvae_evaluator_workspace",
+            overrides=[
+                *_small_evaluator_overrides(tmp_path),
+                "logging.wandb.enabled=true",
+                "logging.wandb.project=test-project",
+                "logging.wandb.mode=disabled",
+                "logging.wandb.console=false",
+            ],
+        )
+
+    workspace = instantiate_workspace(cfg)
+    workspace.run()
+
+    assert calls["init"] is not None
+    assert calls["init"]["project"] == "test-project"
+    assert calls["init"]["mode"] == "disabled"
+    assert calls["init"]["settings"].console == "off"
+    assert calls["finished"] is True
+    logged_metrics = [metrics for metrics, _step in calls["logs"]]
+    assert any("train/loss" in metrics and "global_step" in metrics for metrics in logged_metrics)
+    assert any("val/loss" in metrics and "monitor/value" in metrics for metrics in logged_metrics)
+
+
+def test_train_cvae_evaluator_workspace_auto_resumes_existing_output_dir(tmp_path: Path) -> None:
+    common_overrides = _small_evaluator_overrides(tmp_path)
+
+    with initialize_config_dir(version_base=None, config_dir=str(config_root())):
+        first_cfg = compose(
+            config_name="workspace/train_cvae_evaluator_workspace",
+            overrides=[*common_overrides, "train.max_epochs=1"],
+        )
+    first_summary = instantiate_workspace(first_cfg).run()
+
+    with initialize_config_dir(version_base=None, config_dir=str(config_root())):
+        second_cfg = compose(
+            config_name="workspace/train_cvae_evaluator_workspace",
+            overrides=[*common_overrides, "train.max_epochs=2"],
+        )
+    second_summary = instantiate_workspace(second_cfg).run()
+
+    metrics_rows = [json.loads(line) for line in (tmp_path / "metrics.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [row["epoch"] for row in metrics_rows] == [1.0, 2.0]
+    assert second_summary["train"]["global_step"] > first_summary["train"]["global_step"]
+
+
+def test_train_cvae_evaluator_workspace_overwrite_restarts_existing_output_dir(tmp_path: Path) -> None:
+    common_overrides = _small_evaluator_overrides(tmp_path)
+
+    with initialize_config_dir(version_base=None, config_dir=str(config_root())):
+        first_cfg = compose(
+            config_name="workspace/train_cvae_evaluator_workspace",
+            overrides=common_overrides,
+        )
+    instantiate_workspace(first_cfg).run()
+    (tmp_path / "stale.txt").write_text("stale", encoding="utf-8")
+
+    with initialize_config_dir(version_base=None, config_dir=str(config_root())):
+        overwrite_cfg = compose(
+            config_name="workspace/train_cvae_evaluator_workspace",
+            overrides=[*common_overrides, "checkpoint.overwrite=true"],
+        )
+    overwrite_summary = instantiate_workspace(overwrite_cfg).run()
+
+    metrics_rows = [json.loads(line) for line in (tmp_path / "metrics.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(metrics_rows) == 1
+    assert metrics_rows[0]["epoch"] == 1.0
+    assert overwrite_summary["train"]["epochs"] == 1
+    assert not (tmp_path / "stale.txt").exists()

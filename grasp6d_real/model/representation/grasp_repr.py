@@ -416,6 +416,7 @@ def control_point_distance(
 def match_grasp_attributes_by_control_points(
     grasp_repr: np.ndarray,
     *,
+    query_width: float | np.ndarray | None = None,
     candidate_widths: np.ndarray,
     candidate_depths: np.ndarray,
     candidate_heights: np.ndarray | None = None,
@@ -457,11 +458,16 @@ def match_grasp_attributes_by_control_points(
     query_batch = query.reshape(-1, 9)
     num_queries = query_batch.shape[0]
     num_candidates = candidates_repr.shape[0]
+    if query_width is None:
+        query_widths = np.broadcast_to(widths[None, :], (num_queries, num_candidates))
+    else:
+        query_width_array = _broadcast_numpy_param(query_width, target_shape=query_batch.shape[:-1], name="query_width")
+        query_widths = np.broadcast_to(query_width_array[:, None], (num_queries, num_candidates))
 
     query_expanded = np.broadcast_to(query_batch[:, None, :], (num_queries, num_candidates, 9))
     query_cp = grasp_repr_to_control_points_np(
         query_expanded,
-        width=np.broadcast_to(widths[None, :], (num_queries, num_candidates)),
+        width=query_widths,
         depth=np.broadcast_to(depths[None, :], (num_queries, num_candidates)),
         height=np.broadcast_to(heights[None, :], (num_queries, num_candidates)),
         config=config,
@@ -491,6 +497,36 @@ def match_grasp_attributes_by_control_points(
     if query.ndim == 1:
         return {key: value[0] for key, value in result.items()}
     return result
+
+
+def complete_grasp17d_attributes_by_control_points(
+    predicted_grasp_17d: np.ndarray,
+    *,
+    candidate_grasps_17d: np.ndarray,
+    config: ParallelJawGripperConfig | None = None,
+) -> np.ndarray:
+    predicted_array = np.asarray(predicted_grasp_17d, dtype=np.float32)
+    _validate_grasp_17d_shape(predicted_array.shape)
+    candidate_array = np.asarray(candidate_grasps_17d, dtype=np.float32)
+    _validate_grasp_17d_shape(candidate_array.shape)
+    if candidate_array.shape[0] == 0:
+        raise ValueError("candidate_grasps_17d must be non-empty")
+
+    matches = match_grasp_attributes_by_control_points(
+        grasp_17d_to_grasp_repr_np(predicted_array),
+        query_width=predicted_array[..., 1],
+        candidate_widths=candidate_array[:, 1],
+        candidate_depths=candidate_array[:, 3],
+        candidate_heights=candidate_array[:, 2],
+        candidate_scores=candidate_array[:, 0],
+        candidate_grasps_17d=candidate_array,
+        config=config,
+    )
+
+    completed = predicted_array.copy()
+    completed[..., 2] = np.asarray(matches["height"], dtype=np.float32)
+    completed[..., 3] = np.asarray(matches["depth"], dtype=np.float32)
+    return completed.astype(np.float32, copy=False)
 
 
 def grasp_repr_to_grasp17d_np(
