@@ -1,0 +1,39 @@
+name: diffusion_6dof
+
+grasp_repr:
+  rotation: rotation_6d
+  translation_dim: 3
+  width_dim: 1
+  depth_dim: 1
+  score_dim: 1
+  width_range: [0.0, 0.08]
+  fixed_height: 0.02
+  gripper_depth: 0.02
+  gripper_height: 0.02
+
+sampler:
+  num_grasps_per_object: 64
+  sampling_method: ddim
+  num_inference_steps: 50
+  eta: 0.0
+
+diffusion:
+  num_train_timesteps: 1000
+  beta_schedule: cosine
+  prediction_type: epsilon
+
+normalization:
+  translation:
+    mode: dataset_std
+    eps: 1.0e-6
+  rotation_6d:
+    mode: none
+  width:
+    mode: fixed_scale
+    scale: 0.08
+
+evaluator:
+  hidden_dim: 256
+
+refiner:
+  num_steps: 10

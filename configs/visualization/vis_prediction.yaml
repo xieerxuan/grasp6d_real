@@ -16,7 +16,7 @@ window_height: 980
 open_window: true
 
 prediction:
-  sampler_checkpoint: outputs/debug_cvae_latent16_kl0/checkpoints/best.pt
+  sampler_checkpoint: outputs/train_cvae_sampler_rs/checkpoints/best.pt
   evaluator_checkpoint: outputs/train_cvae_evaluator_rs/checkpoints/best.pt
   num_points: 1024
   num_grasp_samples: 64

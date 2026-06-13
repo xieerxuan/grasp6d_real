@@ -7855,3 +7855,14 @@
 [2026-06-13 13:58:44,516][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
 [2026-06-13 13:58:44,558][TrainCVAESamplerWorkspace][INFO] - workspace=TrainCVAESamplerWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_sampler_rs
 [2026-06-13 13:58:51,068][TrainCVAESamplerWorkspace][INFO] - wandb logging enabled project=grasp6d-real name=train_cvae_sampler_rs
+[2026-06-13 14:14:03,042][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-13 14:14:03,042][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-13 14:14:03,042][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-13 14:14:03,085][TrainCVAESamplerWorkspace][INFO] - workspace=TrainCVAESamplerWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_sampler_rs
+[2026-06-13 14:14:08,761][TrainCVAESamplerWorkspace][INFO] - wandb logging enabled project=grasp6d-real name=train_cvae_sampler_rs
+[2026-06-13 14:14:08,809][TrainCVAESamplerWorkspace][INFO] - resumed checkpoint=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_sampler_rs/checkpoints/latest.pt epoch=9
+[2026-06-13 14:15:13,732][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-13 14:15:13,732][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-13 14:15:13,732][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-13 14:15:13,773][TrainCVAESamplerWorkspace][INFO] - workspace=TrainCVAESamplerWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_sampler_rs
+[2026-06-13 14:15:41,035][TrainCVAESamplerWorkspace][INFO] - wandb logging enabled project=grasp6d-real name=train_cvae_sampler_rs

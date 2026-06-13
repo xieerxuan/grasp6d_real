@@ -1,0 +1,19 @@
+name: diffusion_sampler
+
+# 10D conditional DDPM sampler:
+# condition input = object crop points
+# noisy input     = normalized [translation, rot6d, width] at timestep t
+# prediction      = diffusion noise epsilon by default
+encoder:
+  _target_: grasp6d_real.model.encoder.pointnet_encoder.PointNetEncoder
+  hidden_dims: [64, 64, 64, 128]
+  global_feature_dim: 1024
+  use_batch_norm: true
+  enable_input_transform: true
+  enable_feature_transform: true
+
+grasp_dim: 10
+time_embedding_dim: 128
+grasp_embedding_dim: 128
+denoiser_hidden_dims: [1024, 512, 512, 256]
+dropout: 0.0

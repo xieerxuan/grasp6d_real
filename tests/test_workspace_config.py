@@ -43,4 +43,4 @@ def test_prediction_visualization_config_can_instantiate_workspace() -> None:
     assert workspace.__class__.__name__ == "VisualizeWorkspace"
     assert cfg.prediction.use_gradient_refine is False
     assert str(cfg.prediction.evaluator_checkpoint).endswith("outputs/train_cvae_evaluator_rs/checkpoints/best.pt")
-    assert cfg.open_window is False
+    assert cfg.open_window is True
