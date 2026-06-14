@@ -1,0 +1,53 @@
+# @package _global_
+defaults:
+  - train_diffusion_sampler_workspace
+  - _self_
+
+name: debug_overfit_diffusion_sampler
+
+workspace:
+  device: cuda
+
+train:
+  batch_size: 4
+  num_workers: 0
+  persistent_workers: false
+  max_cached_shards: 1
+  max_epochs: 20
+  log_interval: 1
+  val_interval: 1
+  save_interval: 5
+  overfit: true
+  overfit_num_samples: 16
+  overfit_split: train
+
+logging:
+  progress_bar: true
+  wandb:
+    enabled: false
+
+optimizer:
+  lr: 1.0e-3
+  weight_decay: 0.0
+
+scheduler:
+  name: none
+
+algorithm:
+  diffusion:
+    num_train_timesteps: 100
+
+loss:
+  eps_mse_weight: 1.0
+  x0_control_point_weight: 0.0
+
+model:
+  encoder:
+    hidden_dims: [32, 32, 64, 64]
+    global_feature_dim: 128
+    use_batch_norm: false
+    enable_input_transform: false
+    enable_feature_transform: false
+  time_embedding_dim: 32
+  grasp_embedding_dim: 32
+  denoiser_hidden_dims: [128, 64]

@@ -280,9 +280,9 @@ python -m grasp6d_real.scripts.infer \
 配置文件：
 [configs/workspace/infer_cvae_workspace.yaml](/home/waterbear/User_XEX/Projects/grasp6d_real/configs/workspace/infer_cvae_workspace.yaml:1)
 
-当前实现状态：`InferCVAEWorkspace` 目前仍是骨架实现，只会完成 workspace 初始化、保存 `resolved_config.yaml`、打印 `infer workspace skeleton ready` 并返回 summary；尚未加载 sampler / evaluator checkpoint，也尚未生成 GraspNet dump。
+当前实现状态：`InferCVAEWorkspace` 会加载 sampler checkpoint，并按配置可选加载 evaluator / gradient refiner；workspace 遍历 scene-level dataset，对每帧内各物体做 crop、预测、合并和 NMS，然后保存逐帧报告、逐帧 grasp npy 和 GraspNetAPI 兼容 dump。
 
-因此当前可运行的 smoke 命令是：
+常用 smoke 命令：
 
 ```bash
 python -m grasp6d_real.scripts.infer \
@@ -290,28 +290,48 @@ python -m grasp6d_real.scripts.infer \
   workspace.output_dir=outputs/infer_cvae_smoke
 ```
 
-已在配置中预留的推理参数：
+常用推理参数：
 
 - `workspace.output_dir`：推理 workspace 输出目录；默认 `outputs/infer_cvae_rs`。
 - `workspace.seed`：随机种子。
 - `workspace.device`：运行设备，常用 `cpu` 或 `cuda`。
-- `inference.top_k`：预留参数，表示每个样本 / 物体最终保留的 top-K grasp 数量；当前骨架实现尚未使用。
-- `inference.batch_size`：预留参数，表示推理 batch size；当前骨架实现尚未使用。
-- `dataset.*`：默认使用 scene-level 配置 [configs/dataset/graspnet_realsense_scene.yaml](/home/waterbear/User_XEX/Projects/grasp6d_real/configs/dataset/graspnet_realsense_scene.yaml:1)，当前骨架实现尚未真正读取 scene 数据。
+- `inference.sampler_checkpoint`：CVAE sampler checkpoint。
+- `inference.evaluator_checkpoint`：CVAE evaluator checkpoint；`selection_mode=evaluator` 或开启 refiner 时需要。
+- `inference.scene_ids` / `inference.frame_ids` / `inference.object_ids` / `inference.max_frames`：推理范围过滤。
+- `inference.num_grasp_samples`：每个物体采样的候选 grasp 数。
+- `inference.top_k`：每个物体最终保留的 top-K grasp 数。
+- `inference.save_grasp_npy`：是否保存 `frames/*_grasps.npy`。
+- `inference.save_dump`：是否保存 GraspNetAPI 兼容 dump。
+- `inference.dump_dir`：dump 输出目录；为 `null` 时写到 `${workspace.output_dir}/dump`。
+- `dataset.*`：默认使用 scene-level 配置 [configs/dataset/graspnet_realsense_scene.yaml](/home/waterbear/User_XEX/Projects/grasp6d_real/configs/dataset/graspnet_realsense_scene.yaml:1)。
 
-后续 scene-level inference 完整实现后，预期命令形态会类似：
+完整推理命令示例：
 
 ```bash
 python -m grasp6d_real.scripts.infer \
   --config-name workspace/infer_cvae_workspace \
   workspace.device=cuda \
   workspace.output_dir=outputs/infer_cvae_rs \
-  checkpoint.sampler=outputs/train_cvae_sampler_rs/checkpoints/best.pt \
-  checkpoint.evaluator=outputs/train_cvae_evaluator_rs/checkpoints/best.pt \
-  inference.top_k=50
+  inference.sampler_checkpoint=outputs/train_cvae_sampler_rs/checkpoints/best.pt \
+  inference.evaluator_checkpoint=outputs/train_cvae_evaluator_rs/checkpoints/best.pt \
+  inference.top_k=50 \
+  inference.dump_dir=outputs/cvae_rs_dump
 ```
 
-上面示例中的 `checkpoint.sampler` / `checkpoint.evaluator` 目前还不是已有配置项；如果现在传入，需要使用 Hydra 新增语法 `+checkpoint.sampler=...`。在 workspace 实现前，它们不会产生实际效果。
+推理输出结构：
+
+```text
+outputs/infer_cvae_rs/
+  resolved_config.yaml
+  summary.json
+  frames/
+    scene_0025_realsense_0000_report.json
+    scene_0025_realsense_0000_grasps.npy
+  dump/
+    scene_0025/
+      realsense/
+        0000.npy
+```
 
 ## 5. GraspNet 评估脚本
 
@@ -614,4 +634,3 @@ overfit 验证的目标是确认模型和训练管线能否记住少量样本，
 - train / val 都取前 `train.overfit_num_samples` 个样本。
 
 这样 `val/loss`、`val/accuracy`、`val/auc` 反映的是“小样本是否被记住”，不是泛化能力。
-

@@ -169,6 +169,61 @@ def test_cvae_6dof_policy_without_evaluator_or_refiner_uses_uniform_scores() -> 
     np.testing.assert_allclose(grasp_group_array[:, 1], np.array([0.04, 0.08], dtype=np.float32), atol=1.0e-6)
 
 
+def test_cvae_6dof_policy_filters_collisions_before_top_k() -> None:
+    sampled = torch.from_numpy(
+        np.stack(
+            [
+                _make_grasp((0.10, 0.0, 0.0), 0.04),
+                _make_grasp((0.04, 0.0, 0.0), 0.04),
+                _make_grasp((0.02, 0.0, 0.0), 0.04),
+            ],
+            axis=0,
+        )
+    )
+    policy = CVAE6DGraspPolicy(
+        sampler=_DummySampler(sampled),
+        evaluator=_DummyEvaluator(),
+        refiner=None,
+        cfg={
+            "sampler": {"num_grasps_per_object": 3},
+            "inference": {
+                "top_k": 2,
+                "nms": {"enabled": False},
+                "collision": {
+                    "enabled": True,
+                    "empty_thresh": 0,
+                    "finger_width": 0.004,
+                    "depth_base": 0.02,
+                    "workspace_margin": 0.2,
+                    "batch_size": 8,
+                },
+            },
+            "refiner": {"enabled": False, "width_range": [0.0, 0.08]},
+            "model": {"gripper_depth": 0.03, "gripper_height": 0.02},
+        },
+    )
+    collision_points = np.array(
+        [
+            [0.11, -0.022, 0.0],
+            [0.04, 0.0, 0.0],
+            [0.02, 0.0, 0.0],
+        ],
+        dtype=np.float32,
+    )
+
+    output = policy.predict_object_grasps_full(
+        points_local=torch.zeros(16, 3, dtype=torch.float32),
+        T_local_to_cam=np.eye(4, dtype=np.float32),
+        object_id=3,
+        collision_points=collision_points,
+    )
+
+    assert output.num_collision_free == 2
+    assert output.collision_keep_mask.tolist() == [False, True, True]
+    np.testing.assert_allclose(output.top_grasps_local[:, 0], np.array([0.04, 0.02], dtype=np.float32), atol=1.0e-6)
+    np.testing.assert_allclose(output.grasps_local[:, 0], np.array([0.04, 0.02], dtype=np.float32), atol=1.0e-6)
+
+
 def test_cvae_6dof_policy_graspnet_oracle_selects_candidate_nearest_gt_without_evaluator() -> None:
     sampled = torch.from_numpy(
         np.stack(

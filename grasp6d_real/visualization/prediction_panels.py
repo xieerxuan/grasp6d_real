@@ -20,10 +20,11 @@ from grasp6d_real.graspnet.io import load_rgbd_frame, normalize_frame_id, normal
 from grasp6d_real.graspnet.label_adapter import load_object_grasps_for_frame, localize_object_grasps
 from grasp6d_real.graspnet.object_crop import crop_object_from_frame
 from grasp6d_real.model.cvae import CVAESampler
+from grasp6d_real.model.diffusion import DDPMNoiseSchedule, DiffusionGraspSampler, DiffusionLoss, GraspNormalizer
 from grasp6d_real.model.evaluator import CVAEGraspEvaluator
 from grasp6d_real.model.refiner import GradientGraspRefiner
 from grasp6d_real.model.representation import DEFAULT_GRIPPER_HEIGHT, grasp_repr_to_grasp17d_np
-from grasp6d_real.policy import CVAE6DGraspPolicy, CVAE6DGraspPolicyOutput
+from grasp6d_real.policy import CVAE6DGraspPolicy, Diffusion6DGraspPolicy, SixDoFGraspPolicyOutput
 from grasp6d_real.visualization.debug_panels import (
     _ViewPanel,
     _estimate_axes_scale,
@@ -76,7 +77,21 @@ def _load_checkpoint_bundle(checkpoint_path: str | Path, device: torch.device) -
     return torch.load(path, map_location=device)
 
 
-def _instantiate_sampler_from_checkpoint(
+def _cfg_get(cfg: Any, key: str, default: Any = None) -> Any:
+    if isinstance(cfg, dict):
+        return cfg.get(key, default)
+    getter = getattr(cfg, "get", None)
+    if callable(getter):
+        return getter(key, default)
+    return getattr(cfg, key, default)
+
+
+def _cfg_section(cfg: Any, key: str, default: Any = None) -> Any:
+    section = _cfg_get(cfg, key, default)
+    return {} if section is None else section
+
+
+def _instantiate_cvae_sampler_from_checkpoint(
     checkpoint_path: str | Path,
     *,
     device: torch.device,
@@ -84,26 +99,113 @@ def _instantiate_sampler_from_checkpoint(
     checkpoint = _load_checkpoint_bundle(checkpoint_path, device)
     cfg_dict = checkpoint.get("config")
     cfg = cfg_dict if isinstance(cfg_dict, dict) else _load_train_config("workspace/train_cvae_sampler_workspace")
-    model_cfg = cfg["model"] if isinstance(cfg, dict) else cfg.model
-    encoder = instantiate(model_cfg["encoder"] if isinstance(model_cfg, dict) else model_cfg.encoder)
+    model_cfg = _cfg_section(cfg, "model")
+    encoder = instantiate(_cfg_get(model_cfg, "encoder"))
     model = CVAESampler(
         encoder=encoder,
-        latent_dim=int(model_cfg["latent_dim"] if isinstance(model_cfg, dict) else model_cfg.latent_dim),
-        grasp_dim=int(model_cfg["grasp_dim"] if isinstance(model_cfg, dict) else model_cfg.grasp_dim),
-        posterior_hidden_dims=(
-            model_cfg.get("posterior_hidden_dims", [512, 256])
-            if isinstance(model_cfg, dict)
-            else model_cfg.get("posterior_hidden_dims", [512, 256])
-        ),
-        decoder_hidden_dims=(
-            model_cfg.get("decoder_hidden_dims", [512, 256])
-            if isinstance(model_cfg, dict)
-            else model_cfg.get("decoder_hidden_dims", [512, 256])
-        ),
+        latent_dim=int(_cfg_get(model_cfg, "latent_dim")),
+        grasp_dim=int(_cfg_get(model_cfg, "grasp_dim")),
+        posterior_hidden_dims=_cfg_get(model_cfg, "posterior_hidden_dims", [512, 256]),
+        decoder_hidden_dims=_cfg_get(model_cfg, "decoder_hidden_dims", [512, 256]),
     ).to(device)
     model.load_state_dict(checkpoint["model"])
     model.eval()
     return model
+
+
+def _make_diffusion_normalizer(normalization_cfg: Any, *, dtype: torch.dtype = torch.float32) -> GraspNormalizer:
+    translation_cfg = _cfg_section(normalization_cfg, "translation")
+    rotation_cfg = _cfg_section(normalization_cfg, "rotation_6d")
+    width_cfg = _cfg_section(normalization_cfg, "width")
+    eps = float(_cfg_get(translation_cfg, "eps", _cfg_get(width_cfg, "eps", _cfg_get(normalization_cfg, "eps", 1.0e-6))))
+    return GraspNormalizer(
+        translation_mode=str(_cfg_get(translation_cfg, "mode", "dataset_std")),
+        translation_scale=_cfg_get(translation_cfg, "scale", None),
+        rotation_6d_mode=str(_cfg_get(rotation_cfg, "mode", "none")),
+        width_mode=str(_cfg_get(width_cfg, "mode", "fixed_scale")),
+        width_scale=_cfg_get(width_cfg, "scale", 0.08),
+        eps=eps,
+        dtype=dtype,
+    )
+
+
+def _instantiate_diffusion_sampler_from_checkpoint(
+    checkpoint_path: str | Path,
+    *,
+    device: torch.device,
+) -> DiffusionGraspSampler:
+    checkpoint = _load_checkpoint_bundle(checkpoint_path, device)
+    cfg_dict = checkpoint.get("config")
+    cfg = cfg_dict if isinstance(cfg_dict, dict) else _load_train_config("workspace/train_diffusion_sampler_workspace")
+    model_cfg = _cfg_section(cfg, "model")
+    algorithm_cfg = _cfg_section(cfg, "algorithm")
+    diffusion_cfg = _cfg_section(algorithm_cfg, "diffusion")
+    grasp_repr_cfg = _cfg_section(algorithm_cfg, "grasp_repr")
+    normalization_cfg = _cfg_section(algorithm_cfg, "normalization")
+
+    width_range = _cfg_get(grasp_repr_cfg, "width_range", [0.0, 0.08])
+    gripper_depth = float(_cfg_get(grasp_repr_cfg, "gripper_depth", DEFAULT_GRIPPER_DEPTH))
+    gripper_height = float(_cfg_get(grasp_repr_cfg, "gripper_height", DEFAULT_GRIPPER_HEIGHT))
+    schedule = DDPMNoiseSchedule(
+        num_train_timesteps=int(_cfg_get(diffusion_cfg, "num_train_timesteps", 1000)),
+        beta_schedule=str(_cfg_get(diffusion_cfg, "beta_schedule", "cosine")),
+    )
+    normalizer = _make_diffusion_normalizer(normalization_cfg)
+    criterion = DiffusionLoss(
+        schedule=schedule,
+        normalizer=normalizer,
+        prediction_type=str(_cfg_get(diffusion_cfg, "prediction_type", "epsilon")),
+        width_min=float(width_range[0]),
+        width_max=float(width_range[1]),
+        gripper_depth=gripper_depth,
+        gripper_height=gripper_height,
+    )
+    model = DiffusionGraspSampler(
+        encoder=instantiate(_cfg_get(model_cfg, "encoder")),
+        schedule=schedule,
+        normalizer=normalizer,
+        criterion=criterion,
+        grasp_dim=int(_cfg_get(model_cfg, "grasp_dim", 10)),
+        time_embedding_dim=int(_cfg_get(model_cfg, "time_embedding_dim", 128)),
+        grasp_embedding_dim=int(_cfg_get(model_cfg, "grasp_embedding_dim", 128)),
+        denoiser_hidden_dims=_cfg_get(model_cfg, "denoiser_hidden_dims", [1024, 512, 512, 256]),
+        dropout=float(_cfg_get(model_cfg, "dropout", 0.0)),
+        width_min=float(width_range[0]),
+        width_max=float(width_range[1]),
+        gripper_depth=gripper_depth,
+        gripper_height=gripper_height,
+    ).to(device)
+    model.load_state_dict(checkpoint["model"])
+    model.eval()
+    return model
+
+
+def _instantiate_sampler_from_checkpoint(
+    checkpoint_path: str | Path,
+    *,
+    sampler_type: str,
+    device: torch.device,
+) -> CVAESampler | DiffusionGraspSampler:
+    sampler_type_value = str(sampler_type).lower()
+    if sampler_type_value == "cvae":
+        return _instantiate_cvae_sampler_from_checkpoint(checkpoint_path, device=device)
+    if sampler_type_value == "diffusion":
+        return _instantiate_diffusion_sampler_from_checkpoint(checkpoint_path, device=device)
+    raise ValueError(f"unsupported sampler_type={sampler_type!r}; expected 'cvae' or 'diffusion'")
+
+
+def _default_diffusion_sampling_cfg(checkpoint_path: str | Path, device: torch.device) -> dict[str, Any]:
+    checkpoint = _load_checkpoint_bundle(checkpoint_path, device)
+    cfg = checkpoint.get("config")
+    if cfg is None:
+        cfg = _load_train_config("workspace/train_diffusion_sampler_workspace")
+    algorithm_cfg = _cfg_section(cfg, "algorithm")
+    sampler_cfg = _cfg_section(algorithm_cfg, "sampler")
+    return {
+        "sampling_method": str(_cfg_get(sampler_cfg, "sampling_method", "ddpm")),
+        "num_inference_steps": _cfg_get(sampler_cfg, "num_inference_steps", None),
+        "eta": float(_cfg_get(sampler_cfg, "eta", 0.0)),
+    }
 
 
 def _instantiate_evaluator_from_checkpoint(
@@ -116,23 +218,15 @@ def _instantiate_evaluator_from_checkpoint(
     checkpoint = _load_checkpoint_bundle(checkpoint_path, device)
     cfg_dict = checkpoint.get("config")
     cfg = cfg_dict if isinstance(cfg_dict, dict) else _load_train_config("workspace/train_cvae_evaluator_workspace")
-    model_cfg = cfg["model"] if isinstance(cfg, dict) else cfg.model
-    encoder = instantiate(model_cfg["encoder"] if isinstance(model_cfg, dict) else model_cfg.encoder)
+    model_cfg = _cfg_section(cfg, "model")
+    encoder = instantiate(_cfg_get(model_cfg, "encoder"))
     model = CVAEGraspEvaluator(
         encoder=encoder,
-        hidden_dims=(
-            model_cfg.get("hidden_dims", [256, 256, 128])
-            if isinstance(model_cfg, dict)
-            else model_cfg.get("hidden_dims", [256, 256, 128])
-        ),
-        dropout=float(model_cfg["dropout"] if isinstance(model_cfg, dict) else model_cfg.get("dropout", 0.1)),
-        grasp_dim=int(model_cfg["grasp_dim"] if isinstance(model_cfg, dict) else model_cfg.get("grasp_dim", 10)),
-        gripper_depth=float(
-            model_cfg["gripper_depth"] if isinstance(model_cfg, dict) else model_cfg.get("gripper_depth", DEFAULT_GRIPPER_DEPTH)
-        ),
-        gripper_height=float(
-            model_cfg["gripper_height"] if isinstance(model_cfg, dict) else model_cfg.get("gripper_height", DEFAULT_GRIPPER_HEIGHT)
-        ),
+        hidden_dims=_cfg_get(model_cfg, "hidden_dims", [256, 256, 128]),
+        dropout=float(_cfg_get(model_cfg, "dropout", 0.1)),
+        grasp_dim=int(_cfg_get(model_cfg, "grasp_dim", 10)),
+        gripper_depth=float(_cfg_get(model_cfg, "gripper_depth", DEFAULT_GRIPPER_DEPTH)),
+        gripper_height=float(_cfg_get(model_cfg, "gripper_height", DEFAULT_GRIPPER_HEIGHT)),
     ).to(device)
     model.load_state_dict(checkpoint["model"])
     model.eval()
@@ -205,7 +299,7 @@ class PredictionVisualizationData:
     top_grasp_geometries_local: list[Any]
     best_grasp_geometries_local: list[Any]
     best_grasp_geometries_camera: list[Any]
-    prediction: CVAE6DGraspPolicyOutput
+    prediction: SixDoFGraspPolicyOutput
     sampling: PointCloudSamplingResult
     prediction_source: str
     selection_mode: str
@@ -221,11 +315,15 @@ def prepare_prediction_visualization_data(
     object_id: int,
     camera: str,
     sampler_checkpoint: str | Path,
+    sampler_type: str = "cvae",
     evaluator_checkpoint: str | Path | None = None,
     device: str = "cpu",
     num_points: int = 1024,
     num_grasp_samples: int = 64,
-    top_k: int = 10,
+    sampling_method: str | None = None,
+    num_inference_steps: int | None = None,
+    eta: float | None = None,
+    top_k: int = 5,
     use_gradient_refine: bool = False,
     outlier_method: str = "statistical",
     outlier_nb_neighbors: int = 20,
@@ -239,6 +337,18 @@ def prepare_prediction_visualization_data(
     oracle_distance_weight: float = 20.0,
     oracle_score_weight: float = 1.0,
     use_graspnet_attribute_completion: bool = False,
+    nms_enabled: bool = True,
+    nms_translation_thresh: float = 0.03,
+    nms_rotation_thresh: float = 0.5235987756,
+    translation_filter_enabled: bool = True,
+    translation_filter_margin: float = 0.08,
+    collision_enabled: bool = True,
+    collision_empty_thresh: int = 0,
+    collision_finger_width: float = 0.004,
+    collision_depth_base: float = 0.02,
+    collision_workspace_margin: float = 0.08,
+    collision_batch_size: int = 256,
+    collision_post_refine_check: bool = True,
 ) -> PredictionVisualizationData:
     frame = load_rgbd_frame(dataset_root=dataset_root, scene_id=scene_id, frame_id=frame_id, camera=camera)
     if int(object_id) not in frame.object_ids:
@@ -252,6 +362,7 @@ def prepare_prediction_visualization_data(
         depth_scale=frame.factor_depth,
         organized=True,
     )
+    scene_points = np.asarray(scene_points_organized[valid_mask], dtype=np.float32)
     object_crop = crop_object_from_frame(
         frame=frame,
         object_id=int(object_id),
@@ -288,7 +399,8 @@ def prepare_prediction_visualization_data(
         candidate_grasps_17d_camera = np.asarray(camera_gt_grasps.grasp_group_array, dtype=np.float32)
 
     torch_device = torch.device(str(device))
-    sampler = _instantiate_sampler_from_checkpoint(sampler_checkpoint, device=torch_device)
+    sampler_type_value = str(sampler_type).lower()
+    sampler = _instantiate_sampler_from_checkpoint(sampler_checkpoint, sampler_type=sampler_type_value, device=torch_device)
     needs_evaluator = bool(use_gradient_refine) or selection_mode_value.lower() == "evaluator"
     evaluator = _instantiate_evaluator_from_checkpoint(evaluator_checkpoint if needs_evaluator else None, device=torch_device)
     refiner = None
@@ -302,12 +414,43 @@ def prepare_prediction_visualization_data(
             translation_radius=float(refiner_translation_radius),
             width_range=refiner_width_range,
         )
-    policy = CVAE6DGraspPolicy(
+    gripper_depth = float(
+        getattr(
+            evaluator,
+            "gripper_depth",
+            getattr(getattr(sampler, "criterion", None), "gripper_depth", DEFAULT_GRIPPER_DEPTH),
+        )
+    )
+    gripper_height = float(
+        getattr(
+            evaluator,
+            "gripper_height",
+            getattr(getattr(sampler, "criterion", None), "gripper_height", DEFAULT_GRIPPER_HEIGHT),
+        )
+    )
+    sampler_policy_cfg = {"num_grasps_per_object": int(num_grasp_samples)}
+    if sampler_type_value == "diffusion":
+        diffusion_sampling_cfg = _default_diffusion_sampling_cfg(sampler_checkpoint, torch_device)
+        sampler_policy_cfg.update(
+            {
+                "sampling_method": str(
+                    sampling_method if sampling_method is not None else diffusion_sampling_cfg["sampling_method"]
+                ),
+                "eta": float(eta if eta is not None else diffusion_sampling_cfg["eta"]),
+            }
+        )
+        resolved_inference_steps = (
+            num_inference_steps if num_inference_steps is not None else diffusion_sampling_cfg["num_inference_steps"]
+        )
+        if resolved_inference_steps is not None:
+            sampler_policy_cfg["num_inference_steps"] = int(resolved_inference_steps)
+    policy_cls = Diffusion6DGraspPolicy if sampler_type_value == "diffusion" else CVAE6DGraspPolicy
+    policy = policy_cls(
         sampler=sampler,
         evaluator=evaluator,
         refiner=refiner,
         cfg={
-            "sampler": {"num_grasps_per_object": int(num_grasp_samples)},
+            "sampler": sampler_policy_cfg,
             "inference": {
                 "top_k": int(top_k),
                 "selection_mode": selection_mode_value,
@@ -315,12 +458,29 @@ def prepare_prediction_visualization_data(
                     "distance_weight": float(oracle_distance_weight),
                     "score_weight": float(oracle_score_weight),
                 },
-                "nms": {"enabled": False},
+                "nms": {
+                    "enabled": bool(nms_enabled),
+                    "translation_thresh": float(nms_translation_thresh),
+                    "rotation_thresh": float(nms_rotation_thresh),
+                },
+                "translation_filter": {
+                    "enabled": bool(translation_filter_enabled),
+                    "margin": float(translation_filter_margin),
+                },
+                "collision": {
+                    "enabled": bool(collision_enabled),
+                    "empty_thresh": int(collision_empty_thresh),
+                    "finger_width": float(collision_finger_width),
+                    "depth_base": float(collision_depth_base),
+                    "workspace_margin": float(collision_workspace_margin),
+                    "batch_size": int(collision_batch_size),
+                    "post_refine_check": bool(collision_post_refine_check),
+                },
             },
             "refiner": {"enabled": bool(use_gradient_refine), "width_range": list(refiner_width_range)},
             "model": {
-                "gripper_depth": float(getattr(evaluator, "gripper_depth", DEFAULT_GRIPPER_DEPTH)),
-                "gripper_height": float(getattr(evaluator, "gripper_height", DEFAULT_GRIPPER_HEIGHT)),
+                "gripper_depth": gripper_depth,
+                "gripper_height": gripper_height,
             },
         },
     )
@@ -331,11 +491,12 @@ def prepare_prediction_visualization_data(
         object_id=int(object_id),
         candidate_grasps_17d=candidate_grasps_17d_camera,
         oracle_grasps_17d_local=oracle_grasps_17d_local,
+        collision_points=scene_points,
     )
 
-    top_limit = min(int(top_k), int(prediction.top_grasps_local.shape[0]))
-    top_grasps_local = prediction.top_grasps_local[:top_limit]
-    top_scores = prediction.top_scores[:top_limit]
+    top_limit = min(int(top_k), int(prediction.grasps_local.shape[0]))
+    top_grasps_local = prediction.grasps_local[:top_limit]
+    top_scores = prediction.scores[:top_limit]
     top_grasp_group_local = _grasp_repr_to_grasp_group(
         top_grasps_local,
         score=top_scores,
@@ -346,7 +507,11 @@ def prepare_prediction_visualization_data(
 
     best_local = prediction.grasps_local[:1]
     best_scores = prediction.scores[:1]
-    best_camera = _grasp_repr_local_to_camera(best_local, object_crop.T_local_to_cam)
+    best_camera = (
+        _grasp_repr_local_to_camera(best_local, object_crop.T_local_to_cam)
+        if best_local.shape[0] > 0
+        else np.zeros((0, 10), dtype=np.float32)
+    )
     best_grasp_group_local = _grasp_repr_to_grasp_group(
         best_local,
         score=best_scores,
@@ -374,7 +539,7 @@ def prepare_prediction_visualization_data(
         ),
         available_object_ids=list(frame.object_ids),
         rgb=np.asarray(frame.rgb, dtype=np.uint8),
-        scene_points=np.asarray(scene_points_organized[valid_mask], dtype=np.float32),
+        scene_points=scene_points,
         object_points_local_raw=object_points_local_raw,
         object_points_local_sampled=sampled_points_local,
         object_points_camera_sampled=np.asarray(sampled_points_camera, dtype=np.float32),
@@ -411,12 +576,16 @@ class PredictionPanelVisualizer:
         object_id: int | None,
         output_dir: str | Path,
         sampler_checkpoint: str | Path,
+        sampler_type: str = "cvae",
         evaluator_checkpoint: str | Path | None = None,
         device: str = "cpu",
         point_size: float = 2.0,
         num_points: int = 1024,
         num_grasp_samples: int = 64,
-        top_k: int = 10,
+        sampling_method: str | None = None,
+        num_inference_steps: int | None = None,
+        eta: float | None = None,
+        top_k: int = 5,
         use_gradient_refine: bool = False,
         outlier_method: str = "statistical",
         outlier_nb_neighbors: int = 20,
@@ -430,6 +599,18 @@ class PredictionPanelVisualizer:
         oracle_distance_weight: float = 20.0,
         oracle_score_weight: float = 1.0,
         use_graspnet_attribute_completion: bool = False,
+        nms_enabled: bool = True,
+        nms_translation_thresh: float = 0.03,
+        nms_rotation_thresh: float = 0.5235987756,
+        translation_filter_enabled: bool = True,
+        translation_filter_margin: float = 0.08,
+        collision_enabled: bool = True,
+        collision_empty_thresh: int = 0,
+        collision_finger_width: float = 0.004,
+        collision_depth_base: float = 0.02,
+        collision_workspace_margin: float = 0.08,
+        collision_batch_size: int = 256,
+        collision_post_refine_check: bool = True,
         scene_width: int = 1680,
         scene_height: int = 980,
         open_window: bool = False,
@@ -443,12 +624,16 @@ class PredictionPanelVisualizer:
         assert self.output_dir is not None
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.sampler_checkpoint = str(resolve_path(sampler_checkpoint))
+        self.sampler_type = str(sampler_type).lower()
         resolved_evaluator_checkpoint = resolve_path(evaluator_checkpoint)
         self.evaluator_checkpoint = None if resolved_evaluator_checkpoint is None else str(resolved_evaluator_checkpoint)
         self.device = str(device)
         self.point_size = float(point_size)
         self.num_points = int(num_points)
         self.num_grasp_samples = int(num_grasp_samples)
+        self.sampling_method = sampling_method
+        self.num_inference_steps = None if num_inference_steps is None else int(num_inference_steps)
+        self.eta = eta
         self.top_k = int(top_k)
         self.use_gradient_refine = bool(use_gradient_refine)
         self.outlier_method = str(outlier_method)
@@ -463,6 +648,18 @@ class PredictionPanelVisualizer:
         self.oracle_distance_weight = float(oracle_distance_weight)
         self.oracle_score_weight = float(oracle_score_weight)
         self.use_graspnet_attribute_completion = bool(use_graspnet_attribute_completion)
+        self.nms_enabled = bool(nms_enabled)
+        self.nms_translation_thresh = float(nms_translation_thresh)
+        self.nms_rotation_thresh = float(nms_rotation_thresh)
+        self.translation_filter_enabled = bool(translation_filter_enabled)
+        self.translation_filter_margin = float(translation_filter_margin)
+        self.collision_enabled = bool(collision_enabled)
+        self.collision_empty_thresh = int(collision_empty_thresh)
+        self.collision_finger_width = float(collision_finger_width)
+        self.collision_depth_base = float(collision_depth_base)
+        self.collision_workspace_margin = float(collision_workspace_margin)
+        self.collision_batch_size = int(collision_batch_size)
+        self.collision_post_refine_check = bool(collision_post_refine_check)
         self.open_window = bool(open_window)
         self.scene_to_frames = list_scene_to_frames(self.dataset_root, self.camera)
         if not self.scene_to_frames:
@@ -649,10 +846,14 @@ class PredictionPanelVisualizer:
             object_id=object_id,
             camera=self.camera,
             sampler_checkpoint=self.sampler_checkpoint,
+            sampler_type=self.sampler_type,
             evaluator_checkpoint=self.evaluator_checkpoint,
             device=self.device,
             num_points=self.num_points,
             num_grasp_samples=self.num_grasp_samples,
+            sampling_method=self.sampling_method,
+            num_inference_steps=self.num_inference_steps,
+            eta=self.eta,
             top_k=self.top_k,
             use_gradient_refine=self.use_gradient_refine,
             outlier_method=self.outlier_method,
@@ -667,14 +868,29 @@ class PredictionPanelVisualizer:
             oracle_distance_weight=self.oracle_distance_weight,
             oracle_score_weight=self.oracle_score_weight,
             use_graspnet_attribute_completion=self.use_graspnet_attribute_completion,
+            nms_enabled=self.nms_enabled,
+            nms_translation_thresh=self.nms_translation_thresh,
+            nms_rotation_thresh=self.nms_rotation_thresh,
+            translation_filter_enabled=self.translation_filter_enabled,
+            translation_filter_margin=self.translation_filter_margin,
+            collision_enabled=self.collision_enabled,
+            collision_empty_thresh=self.collision_empty_thresh,
+            collision_finger_width=self.collision_finger_width,
+            collision_depth_base=self.collision_depth_base,
+            collision_workspace_margin=self.collision_workspace_margin,
+            collision_batch_size=self.collision_batch_size,
+            collision_post_refine_check=self.collision_post_refine_check,
         )
         self.current_data = data
         self._populate_object_selector(data.available_object_ids, data.selection.object_id)
         self._update_panels(data)
+        best_score = "n/a" if data.prediction.scores.shape[0] == 0 else f"{float(data.prediction.scores[0]):.4f}"
         self._set_info(
             f"{data.selection.scene_id}/{data.selection.frame_id}  object={data.selection.object_id}  "
             f"scene_pts={data.num_scene_points}  raw_crop={data.num_object_points_raw}  sampled={data.num_object_points_sampled}  "
-            f"source={data.prediction_source}  selection={data.selection_mode}  best_score={float(data.prediction.scores[0]):.4f}"
+            f"grasp_samples={data.prediction.sampled_grasps_local.shape[0]}  "
+            f"collision_free={data.prediction.num_collision_free}  final={data.prediction.grasps_local.shape[0]}  "
+            f"source={data.prediction_source}  selection={data.selection_mode}  best_score={best_score}"
         )
 
     def _on_scene_changed(self, value: str, index: int) -> None:
@@ -717,7 +933,7 @@ class PredictionPanelVisualizer:
         self.topk_panel.setup_camera(np.concatenate(topk_points, axis=0), center=np.zeros(3, dtype=np.float32))
         self.topk_panel.set_show_axes(False)
         self.topk_panel.set_title(
-            f"Local Cloud + Top-K {data.prediction_source}  shown={len(data.top_grasp_geometries_local)}"
+            f"Local Cloud + Policy Top-K  shown={len(data.top_grasp_geometries_local)}"
         )
 
         self.best_local_panel.clear_scene()
@@ -729,7 +945,8 @@ class PredictionPanelVisualizer:
             best_local_points.append(np.asarray(geometry.vertices, dtype=np.float32))
         self.best_local_panel.setup_camera(np.concatenate(best_local_points, axis=0), center=np.zeros(3, dtype=np.float32))
         self.best_local_panel.set_show_axes(False)
-        self.best_local_panel.set_title(f"Local Cloud + Best {data.prediction_source}  score={float(data.prediction.scores[0]):.4f}")
+        best_score = "n/a" if data.prediction.scores.shape[0] == 0 else f"{float(data.prediction.scores[0]):.4f}"
+        self.best_local_panel.set_title(f"Local Cloud + Best {data.prediction_source}  score={best_score}")
 
         self.best_scene_panel.clear_scene()
         self.best_scene_panel.add_geometry("best_scene_cloud", data.scene_cloud_geometry, self._scene_material)

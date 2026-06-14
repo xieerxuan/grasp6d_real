@@ -399,24 +399,10 @@ python -m grasp6d_real.scripts.visualize \
   --config-name visualization/vis_prediction \
   scene_id=scene_0000 \
   frame_id=0000 \
-  object_id=15 \
-  prediction.sampler_checkpoint=outputs/debug_cvae_latent16_kl0/checkpoints/best.pt \
+  object_id=6 \
+  prediction.sampler_checkpoint=outputs/train_cvae_sampler_rs/checkpoints/best.pt \
   prediction.evaluator_checkpoint=outputs/train_cvae_evaluator_rs/checkpoints/best.pt
 ```
-
-如果要实际打开四联窗口，还需要显式传：
-
-```bash
-python -m grasp6d_real.scripts.visualize \
-  --config-name visualization/vis_prediction \
-  open_window=true \
-  scene_id=scene_0000 \
-  frame_id=0000 \
-  object_id=15 \
-  prediction.sampler_checkpoint=outputs/train_cvae_sampler_rs/checkpoints/best.pt \
-  prediction.evaluator_checkpoint=outputs/debug_overfit_cvae_evaluator_t27_clean/checkpoints/best.pt
-```
-
 
 若后续要切到 `gradient refine` 路径，可继续通过命令行打开接口：
 

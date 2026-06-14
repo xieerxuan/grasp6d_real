@@ -7866,3 +7866,26 @@
 [2026-06-13 14:15:13,732][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
 [2026-06-13 14:15:13,773][TrainCVAESamplerWorkspace][INFO] - workspace=TrainCVAESamplerWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_sampler_rs
 [2026-06-13 14:15:41,035][TrainCVAESamplerWorkspace][INFO] - wandb logging enabled project=grasp6d-real name=train_cvae_sampler_rs
+[2026-06-13 19:42:50,562][TrainCVAESamplerWorkspace][INFO] - completed mode=train
+[2026-06-13 23:36:21,156][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-13 23:36:21,156][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-13 23:36:21,156][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-13 23:36:21,195][TrainDiffusionSamplerWorkspace][INFO] - workspace=TrainDiffusionSamplerWorkspace mode=train output_dir=/tmp/tmp.oSdZXDjPYx
+[2026-06-13 23:36:22,964][TrainDiffusionSamplerWorkspace][INFO] - diffusion normalization stats=/tmp/tmp.oSdZXDjPYx/normalization.json
+[2026-06-13 23:36:23,500][TrainDiffusionSamplerWorkspace][INFO] - epoch=1 step=1 train loss=1.167479 eps=1.167479 x0=37.401093 cp=1.631024 t_l1=0.671958 w_l1=0.024959 lr=0.00100000
+[2026-06-13 23:36:23,735][TrainDiffusionSamplerWorkspace][INFO] - epoch=1 train_loss=1.167479 val_loss=0.580439 best=0.580439
+[2026-06-13 23:36:23,736][TrainDiffusionSamplerWorkspace][INFO] - completed mode=train
+[2026-06-14 00:05:42,654][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-14 00:05:42,654][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-14 00:05:42,654][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-14 00:05:42,693][TrainDiffusionSamplerWorkspace][INFO] - workspace=TrainDiffusionSamplerWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_diffusion_sampler_rs
+[2026-06-14 00:07:07,616][TrainDiffusionSamplerWorkspace][INFO] - diffusion normalization stats=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_diffusion_sampler_rs/normalization.json
+[2026-06-14 00:07:11,433][TrainDiffusionSamplerWorkspace][INFO] - wandb logging enabled project=grasp6d-real name=train_diffusion_sampler_rs
+[2026-06-14 01:04:41,044][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-14 01:04:41,044][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-14 01:04:41,044][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-14 01:04:41,084][TrainDiffusionSamplerWorkspace][INFO] - workspace=TrainDiffusionSamplerWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_diffusion_sampler_rs
+[2026-06-14 01:04:42,574][TrainDiffusionSamplerWorkspace][INFO] - diffusion normalization stats=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_diffusion_sampler_rs/normalization.json
+[2026-06-14 01:04:46,357][TrainDiffusionSamplerWorkspace][INFO] - wandb logging enabled project=grasp6d-real name=train_diffusion_sampler_rs
+[2026-06-14 01:04:46,391][TrainDiffusionSamplerWorkspace][INFO] - resumed checkpoint=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_diffusion_sampler_rs/checkpoints/latest.pt epoch=30
+[2026-06-14 05:36:39,324][TrainDiffusionSamplerWorkspace][INFO] - completed mode=train

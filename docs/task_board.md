@@ -60,8 +60,8 @@
 | T28 | DONE | 实现 gradient refiner | T25 | `gradient_refiner.py` | refinement 后 evaluator score 上升，rotation 不出现 NaN，且 `width` 在 Franka 合法范围内可优化 |
 | T29 | DONE | 实现 `CVAE6DGraspPolicy` | T21, T25, T28 | `cvae_6dof_policy.py` | 完成 sample、score、top-K、refine、NMS、17D 转换；内部输出为 `pose + width` |
 | T30 | DONE | 实现 depth 最近邻继承与 17D 补全策略 | T29 | `pose + width` 到 GT attribute 的后处理逻辑 | 输出 `GraspGroup` 时保留模型预测 `width`，并补全合法 `depth/height` |
-| T31 | TODO | 实现 scene-level inference workspace | T03, T29, T30 | `infer_cvae_workspace.py` | 可遍历 scene、逐物体预测并合并 grasp |
-| T32 | TODO | 实现 dump adapter | T31 | `dump_adapter.py` | 输出目录与 `scene_xxxx/camera/xxxx.npy` 规范一致 |
+| T31 | DONE | 实现 scene-level inference workspace | T03, T29, T30 | `infer_cvae_workspace.py` | 可遍历 scene、逐物体预测并合并 grasp |
+| T32 | DONE | 实现 dump adapter | T31 | `dump_adapter.py` | 输出目录与 `scene_xxxx/camera/xxxx.npy` 规范一致 |
 | T33 | TODO | 实现本地评估封装 | T32 | `eval_adapter.py`、`eval_graspnet_workspace.py` | 可对 `scene_0025` 到 `scene_0029` 调用 `GraspNetEval` 完成本地评估，并输出 scene-level 汇总指标；需确认 dump 的 `width` 来自模型预测而非 GT 继承 |
 | T33A | TODO | 导出逐 grasp 碰撞与有效接触诊断 | T33 | `eval_adapter.py` 逐样本诊断输出、统计汇总 | 对每个测试样本中每个预测 grasp 保留 `score`、`collision`、`valid_contact`，并汇总 `collision grasp ratio`、`non-empty closing region ratio`、`collision-free and valid-contact ratio` |
 | T34 | TODO | 扩展评估工作区支持按 split 批量评估与统一落盘 | T31, T32, T33, T33A | `eval_graspnet_workspace.py`、评估配置与输出目录规范 | 可分别对 `train`、`test` split 运行评估，输出 `summary.json`、逐样本诊断文件和日志，且结果目录可稳定复用 |

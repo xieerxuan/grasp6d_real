@@ -39,18 +39,18 @@
 | D04 | DONE | 实现 sinusoidal timestep embedding | D02 | `time_embedding.py`、单测 | 输入 `[B]` timestep 输出 `[B, D]`，CPU/CUDA dtype/device 正确 |
 | D05 | DONE | 实现 10D grasp normalizer | D02 | `grasp_normalizer.py`、`test_diffusion_grasp_normalizer.py` | normalize/unnormalize 往返误差小，translation/width 统计可保存加载 |
 | D06 | DONE | 实现 train split normalization stats 统计 | D05 | workspace/helper 中的 stats 构建逻辑、`normalization.json` | 首次训练可从 dataloader 统计 stats，resume/checkpoint 可复用同一 stats |
-| D07 | TODO | 实现 grasp denoiser MLP | D03, D04 | `grasp_denoiser.py`、单测 | 输入 `points, x_t, timestep` 输出 `[B, 10]`，可 backward |
-| D08 | TODO | 实现 diffusion loss 与 x0 反推监控 | D03, D05, D07 | `diffusion_loss.py` | 返回 `loss/eps_mse/x0_pred`，无 NaN，shape 与 batch 对齐 |
-| D09 | TODO | 实现 `DiffusionGraspSampler.forward()` | D07, D08 | `diffusion_sampler.py` | 训练 forward 可接收 `points, grasp` 并返回 loss 所需张量 |
-| D10 | TODO | 实现 DDPM full-step sampling | D09 | `DiffusionGraspSampler.sample(..., method=ddpm)` | 输出 shape 为 `[N, 10]` 或 `[B, N, 10]`，finite ratio 100% |
-| D11 | TODO | 实现 sample 后投影与合法化 | D10 | sampler 内部 `_postprocess_grasps` | `rot6d` 投影后 rotation 无 NaN，`width` clamp 到合法范围 |
-| D12 | TODO | 实现 DDIM sampling | D10 | `DiffusionGraspSampler.sample(..., method=ddim)` | 50-step DDIM 可运行，输出接口与 DDPM 一致 |
-| D13 | TODO | 新增 diffusion sampler 单元测试 | D09, D10, D11, D12 | `tests/test_diffusion_sampler.py` | forward/loss/sample/projection/seed smoke tests 通过 |
-| D14 | TODO | 实现 `TrainDiffusionSamplerWorkspace` | D01, D06, D09 | `grasp6d_real/workspace/train_diffusion_sampler_workspace.py` | train/val/checkpoint/logging 基本流程与 CVAE workspace 对齐 |
-| D15 | TODO | 新增 diffusion overfit workspace config | D14 | `configs/workspace/train_diffusion_sampler_overfit_workspace.yaml` | overfit 配置限制到小样本、低 epoch、可快速运行 |
-| D16 | TODO | 实现 workspace 单测 | D14, D15 | `tests/test_train_diffusion_sampler_workspace.py` | tiny config 可跑完至少 1 epoch 并写出 checkpoint/metrics |
+| D07 | DONE | 实现 grasp denoiser MLP | D03, D04 | `grasp_denoiser.py`、单测 | 输入 `points, x_t, timestep` 输出 `[B, 10]`，可 backward |
+| D08 | DONE | 实现 diffusion loss 与 x0 反推监控 | D03, D05, D07 | `diffusion_loss.py`、单测 | 返回 `loss/eps_mse/x0_pred`，无 NaN，shape 与 batch 对齐 |
+| D09 | DONE | 实现 `DiffusionGraspSampler.forward()` | D07, D08 | `diffusion_sampler.py`、`test_diffusion_sampler.py` | 训练 forward 可接收 `points, grasp` 并返回 loss 所需张量 |
+| D10 | DONE | 实现 DDPM full-step sampling | D09 | `DiffusionGraspSampler.sample(..., method=ddpm)` | 输出 shape 为 `[N, 10]` 或 `[B, N, 10]`，finite ratio 100% |
+| D11 | DONE | 实现 sample 后投影与合法化 | D10 | sampler 内部 `_postprocess_grasps` | `rot6d` 投影后 rotation 无 NaN，`width` clamp 到合法范围 |
+| D12 | DONE | 实现 DDIM sampling | D10 | `DiffusionGraspSampler.sample(..., method=ddim)` | 50-step DDIM 可运行，输出接口与 DDPM 一致 |
+| D13 | DONE | 新增 diffusion sampler 单元测试 | D09, D10, D11, D12 | `tests/test_diffusion_sampler.py` | forward/loss/sample/projection/seed smoke tests 通过 |
+| D14 | DONE | 实现 `TrainDiffusionSamplerWorkspace` | D01, D06, D09 | `grasp6d_real/workspace/train_diffusion_sampler_workspace.py` | train/val/checkpoint/logging 基本流程与 CVAE workspace 对齐 |
+| D15 | DONE | 新增 diffusion overfit workspace config | D14 | `configs/workspace/train_diffusion_sampler_overfit_workspace.yaml` | overfit 配置限制到小样本、低 epoch、可快速运行 |
+| D16 | DONE | 实现 workspace 单测 | D14, D15 | `tests/test_train_diffusion_sampler_workspace.py` | tiny config 可跑完至少 1 epoch 并写出 checkpoint/metrics |
 | D17 | TODO | 完成 16-sample overfit 验证 | D15, D16 | overfit 输出目录、metrics、可视化记录 | `train/loss` 与 `x0_control_point_distance` 明显下降，sample 不全是 NaN/同一 grasp |
-| D18 | TODO | 泛化 policy sampler 类型或新增 diffusion policy | D10, D11 | `Diffusion6DGraspPolicy` 或现有 policy duck typing 改造 | diffusion sampler 可走 sample/score/top-k/refine/NMS 链路 |
+| D18 | DONE | 泛化 policy sampler 类型或新增 diffusion policy | D10, D11 | `Base6DGraspPolicy`、`CVAE6DGraspPolicy`、`Diffusion6DGraspPolicy` | CVAE/diffusion 共用 sample/score/碰撞过滤/top-k/refine/NMS 链路 |
 | D19 | TODO | 更新 visualization 支持 diffusion checkpoint | D18 | `vis_prediction` 配置或新增 diffusion visualization config | 可加载 diffusion checkpoint 展示 sampled/top/refined grasps |
 | D20 | TODO | diffusion sampler smoke train | D14, D17 | 小规模训练输出 | 非 overfit 小数据训练可完成，val metrics 正常，checkpoint 可 resume |
 | D21 | TODO | CVAE baseline 指标冻结 | 无 | CVAE baseline metrics / visualization / eval 记录 | 记录相同数据、相同 evaluator/refiner 下 CVAE 的采样质量指标 |

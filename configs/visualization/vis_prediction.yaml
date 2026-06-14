@@ -16,11 +16,15 @@ window_height: 980
 open_window: true
 
 prediction:
+  sampler_type: cvae
   sampler_checkpoint: outputs/train_cvae_sampler_rs/checkpoints/best.pt
   evaluator_checkpoint: outputs/train_cvae_evaluator_rs/checkpoints/best.pt
   num_points: 1024
   num_grasp_samples: 64
-  top_k: 10
+  sampling_method: ddim
+  num_inference_steps: 50
+  eta: 0.0
+  top_k: 5
   selection_mode: evaluator
   oracle_fric_coef_thresh: 0.4
   oracle_distance_weight: 20.0
@@ -34,6 +38,21 @@ prediction:
   refiner_step_size: 0.005
   refiner_translation_radius: 0.2
   refiner_width_range: [0.0, 0.08]
+  nms:
+    enabled: true
+    translation_thresh: 0.03
+    rotation_thresh: 0.5235987756
+  translation_filter:
+    enabled: true
+    margin: 0.08
+  collision:
+    enabled: true
+    empty_thresh: 0
+    finger_width: 0.004
+    depth_base: 0.02
+    workspace_margin: 0.08
+    batch_size: 256
+    post_refine_check: true
 
 hydra:
   run:

@@ -154,6 +154,9 @@ class VisualizeWorkspace(BaseWorkspace):
 
     def _run_vis_prediction(self) -> dict:
         prediction_cfg = self.cfg.prediction
+        nms_cfg = prediction_cfg.get("nms", {})
+        translation_filter_cfg = prediction_cfg.get("translation_filter", {})
+        collision_cfg = prediction_cfg.get("collision", {})
         open_window = bool(self.cfg.get("open_window", False))
         if not open_window:
             data = prepare_prediction_visualization_data(
@@ -163,11 +166,15 @@ class VisualizeWorkspace(BaseWorkspace):
                 object_id=int(self.cfg.get("object_id")),
                 camera=self.cfg.camera,
                 sampler_checkpoint=prediction_cfg.sampler_checkpoint,
+                sampler_type=str(prediction_cfg.get("sampler_type", "cvae")),
                 evaluator_checkpoint=prediction_cfg.get("evaluator_checkpoint"),
                 device=str(self.cfg.workspace.get("device", "cpu")),
                 num_points=int(prediction_cfg.get("num_points", 1024)),
                 num_grasp_samples=int(prediction_cfg.get("num_grasp_samples", 64)),
-                top_k=int(prediction_cfg.get("top_k", 10)),
+                sampling_method=prediction_cfg.get("sampling_method"),
+                num_inference_steps=prediction_cfg.get("num_inference_steps"),
+                eta=prediction_cfg.get("eta"),
+                top_k=int(prediction_cfg.get("top_k", 5)),
                 use_gradient_refine=bool(prediction_cfg.get("use_gradient_refine", False)),
                 outlier_method=str(prediction_cfg.get("outlier_method", "statistical")),
                 outlier_nb_neighbors=int(prediction_cfg.get("outlier_nb_neighbors", 20)),
@@ -183,6 +190,18 @@ class VisualizeWorkspace(BaseWorkspace):
                 use_graspnet_attribute_completion=bool(
                     prediction_cfg.get("use_graspnet_attribute_completion", False)
                 ),
+                nms_enabled=bool(nms_cfg.get("enabled", True)),
+                nms_translation_thresh=float(nms_cfg.get("translation_thresh", 0.03)),
+                nms_rotation_thresh=float(nms_cfg.get("rotation_thresh", 0.5235987756)),
+                translation_filter_enabled=bool(translation_filter_cfg.get("enabled", True)),
+                translation_filter_margin=float(translation_filter_cfg.get("margin", 0.08)),
+                collision_enabled=bool(collision_cfg.get("enabled", True)),
+                collision_empty_thresh=int(collision_cfg.get("empty_thresh", 0)),
+                collision_finger_width=float(collision_cfg.get("finger_width", 0.004)),
+                collision_depth_base=float(collision_cfg.get("depth_base", 0.02)),
+                collision_workspace_margin=float(collision_cfg.get("workspace_margin", 0.08)),
+                collision_batch_size=int(collision_cfg.get("batch_size", 256)),
+                collision_post_refine_check=bool(collision_cfg.get("post_refine_check", True)),
             )
             report = {
                 "selection": {
@@ -192,6 +211,7 @@ class VisualizeWorkspace(BaseWorkspace):
                     "object_id": int(data.selection.object_id),
                 },
                 "prediction_mode": data.prediction_source,
+                "sampler_type": str(prediction_cfg.get("sampler_type", "cvae")),
                 "selection_mode": data.selection_mode,
                 "sampler_checkpoint": str(prediction_cfg.sampler_checkpoint),
                 "evaluator_checkpoint": (
@@ -201,13 +221,15 @@ class VisualizeWorkspace(BaseWorkspace):
                 "num_object_points_raw": int(data.num_object_points_raw),
                 "num_object_points_sampled": int(data.num_object_points_sampled),
                 "num_sampled_grasps": int(data.prediction.sampled_grasps_local.shape[0]),
-                "num_top_grasps": int(data.prediction.top_grasps_local.shape[0]),
+                "num_collision_free_grasps": int(data.prediction.num_collision_free),
+                "num_pre_refine_top_grasps": int(data.prediction.top_grasps_local.shape[0]),
+                "num_final_grasps": int(data.prediction.grasps_local.shape[0]),
                 "best_scores": [float(x) for x in data.prediction.scores[: min(5, len(data.prediction.scores))]],
                 "best_grasp_local": data.prediction.grasps_local[0].astype(float).tolist()
                 if len(data.prediction.grasps_local) > 0
                 else None,
-                "top_grasps_local": data.prediction.top_grasps_local.astype(float).tolist(),
-                "top_scores": data.prediction.top_scores.astype(float).tolist(),
+                "policy_grasps_local": data.prediction.grasps_local.astype(float).tolist(),
+                "policy_scores": data.prediction.scores.astype(float).tolist(),
             }
             report_path = self.output_dir / (
                 f"{data.selection.scene_id}_{data.selection.frame_id}_object_{int(data.selection.object_id):03d}_prediction_report.json"
@@ -222,6 +244,7 @@ class VisualizeWorkspace(BaseWorkspace):
                     "camera": data.selection.camera,
                     "object_id": int(data.selection.object_id),
                     "prediction_mode": data.prediction_source,
+                    "sampler_type": str(prediction_cfg.get("sampler_type", "cvae")),
                     "selection_mode": data.selection_mode,
                     "sampler_checkpoint": str(prediction_cfg.sampler_checkpoint),
                     "evaluator_checkpoint": (
@@ -241,12 +264,16 @@ class VisualizeWorkspace(BaseWorkspace):
             object_id=self.cfg.get("object_id"),
             output_dir=self.output_dir,
             sampler_checkpoint=prediction_cfg.sampler_checkpoint,
+            sampler_type=str(prediction_cfg.get("sampler_type", "cvae")),
             evaluator_checkpoint=prediction_cfg.get("evaluator_checkpoint"),
             device=str(self.cfg.workspace.get("device", "cpu")),
             point_size=float(self.cfg.get("point_size", 2.0)),
             num_points=int(prediction_cfg.get("num_points", 1024)),
             num_grasp_samples=int(prediction_cfg.get("num_grasp_samples", 64)),
-            top_k=int(prediction_cfg.get("top_k", 10)),
+            sampling_method=prediction_cfg.get("sampling_method"),
+            num_inference_steps=prediction_cfg.get("num_inference_steps"),
+            eta=prediction_cfg.get("eta"),
+            top_k=int(prediction_cfg.get("top_k", 5)),
             use_gradient_refine=bool(prediction_cfg.get("use_gradient_refine", False)),
             outlier_method=str(prediction_cfg.get("outlier_method", "statistical")),
             outlier_nb_neighbors=int(prediction_cfg.get("outlier_nb_neighbors", 20)),
@@ -260,6 +287,18 @@ class VisualizeWorkspace(BaseWorkspace):
             oracle_distance_weight=float(prediction_cfg.get("oracle_distance_weight", 20.0)),
             oracle_score_weight=float(prediction_cfg.get("oracle_score_weight", 1.0)),
             use_graspnet_attribute_completion=bool(prediction_cfg.get("use_graspnet_attribute_completion", False)),
+            nms_enabled=bool(nms_cfg.get("enabled", True)),
+            nms_translation_thresh=float(nms_cfg.get("translation_thresh", 0.03)),
+            nms_rotation_thresh=float(nms_cfg.get("rotation_thresh", 0.5235987756)),
+            translation_filter_enabled=bool(translation_filter_cfg.get("enabled", True)),
+            translation_filter_margin=float(translation_filter_cfg.get("margin", 0.08)),
+            collision_enabled=bool(collision_cfg.get("enabled", True)),
+            collision_empty_thresh=int(collision_cfg.get("empty_thresh", 0)),
+            collision_finger_width=float(collision_cfg.get("finger_width", 0.004)),
+            collision_depth_base=float(collision_cfg.get("depth_base", 0.02)),
+            collision_workspace_margin=float(collision_cfg.get("workspace_margin", 0.08)),
+            collision_batch_size=int(collision_cfg.get("batch_size", 256)),
+            collision_post_refine_check=bool(collision_cfg.get("post_refine_check", True)),
             scene_width=int(self.cfg.get("window_width", 1680)),
             scene_height=int(self.cfg.get("window_height", 980)),
             open_window=open_window,
@@ -274,6 +313,7 @@ class VisualizeWorkspace(BaseWorkspace):
                 "camera": str(self.cfg.camera),
                 "object_id": int(self.cfg.get("object_id", 0)),
                 "prediction_mode": "refine" if bool(prediction_cfg.get("use_gradient_refine", False)) else "sampler",
+                "sampler_type": str(prediction_cfg.get("sampler_type", "cvae")),
                 "selection_mode": str(prediction_cfg.get("selection_mode", "auto")),
                 "sampler_checkpoint": str(prediction_cfg.sampler_checkpoint),
                 "evaluator_checkpoint": (
