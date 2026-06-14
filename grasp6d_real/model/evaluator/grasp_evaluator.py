@@ -9,7 +9,9 @@ from torch import nn
 from grasp6d_real.model.encoder import PointNetEncoder
 from grasp6d_real.model.representation.grasp_repr import (
     DEFAULT_GRIPPER_HEIGHT,
+    DEFAULT_GRIPPER_NUM_POINTS,
     grasp_repr_with_width_to_control_points,
+    grasp_repr_with_width_to_gripper_points,
 )
 
 
@@ -55,6 +57,7 @@ class CVAEGraspEvaluator(nn.Module):
         grasp_dim: int = 10,
         gripper_depth: float = 0.02,
         gripper_height: float = DEFAULT_GRIPPER_HEIGHT,
+        gripper_num_points: int = DEFAULT_GRIPPER_NUM_POINTS,
     ) -> None:
         super().__init__()
         if int(grasp_dim) != 10:
@@ -70,6 +73,8 @@ class CVAEGraspEvaluator(nn.Module):
             raise ValueError(f"gripper_depth must be positive, got {gripper_depth}")
         if float(gripper_height) <= 0.0:
             raise ValueError(f"gripper_height must be positive, got {gripper_height}")
+        if int(gripper_num_points) < 11:
+            raise ValueError(f"gripper_num_points must be at least 11, got {gripper_num_points}")
 
         self.encoder = encoder
         self.feature_dim = int(encoder.output_dim)
@@ -78,6 +83,7 @@ class CVAEGraspEvaluator(nn.Module):
         self.dropout = float(dropout)
         self.gripper_depth = float(gripper_depth)
         self.gripper_height = float(gripper_height)
+        self.gripper_num_points = int(gripper_num_points)
         self.head = _build_mlp(self.feature_dim, self.hidden_dims, 1, dropout=self.dropout)
 
     def _validate_inputs(
@@ -103,11 +109,19 @@ class CVAEGraspEvaluator(nn.Module):
         return points, grasp, squeeze_batch
 
     def _build_combined_points(self, points: torch.Tensor, grasp: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        gripper_points = grasp_repr_with_width_to_control_points(
-            grasp,
-            depth=self.gripper_depth,
-            height=self.gripper_height,
-        )
+        if self.gripper_num_points == 11:
+            gripper_points = grasp_repr_with_width_to_control_points(
+                grasp,
+                depth=self.gripper_depth,
+                height=self.gripper_height,
+            )
+        else:
+            gripper_points = grasp_repr_with_width_to_gripper_points(
+                grasp,
+                depth=self.gripper_depth,
+                height=self.gripper_height,
+                num_points=self.gripper_num_points,
+            )
         object_indicator = torch.zeros(
             points.shape[0],
             points.shape[1],

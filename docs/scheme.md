@@ -1357,6 +1357,7 @@ outputs/cvae_rs_dump/
 ```text
 grasp6d_real/graspnet/dump_adapter.py
 grasp6d_real/graspnet/eval_adapter.py
+grasp6d_real/workspace/eval_graspnet_workspace.py
 ```
 
 保存：
@@ -1368,7 +1369,7 @@ gg = GraspGroup(grasp_array_17d)
 gg.save_npy(path)
 ```
 
-GraspNetAPI 评估文档要求 prediction dump 以 `scene_xxxx/camera/xxxx.npy` 形式组织，并使用 `GraspNetEval` 评估。([GraspnetAPI](https://graspnetapi.readthedocs.io/en/latest/index.html?utm_source=chatgpt.com))
+GraspNetAPI 评估要求 prediction dump 以 `scene_xxxx/camera/xxxx.npy` 形式组织，并使用 `GraspNetEval.eval_scene` 评估。`dump_adapter.py` 只保存 17D `GraspGroup` 数组，`width` 保留模型预测值；`height/depth` 由推理后处理补齐。
 
 除了 scene-level AP / accuracy 这类汇总指标，本地评估还要保留每个测试样本中由模型生成的每个预测 grasp 的诊断信息，重点关注以下两项：
 
@@ -1386,24 +1387,30 @@ closing region non-empty == true  -> 认为存在有效接触
 closing region non-empty == false -> 认为该 grasp 为空抓取/无有效接触
 ```
 
-因此 `eval_adapter.py` 除了调用 `GraspNetEval` 获得汇总结果，还应支持保留或导出逐样本、逐 grasp 的原始评估列表，至少包括：
+`eval_adapter.py` 同时提供官方 scene evaluation 封装和本地逐 grasp 诊断。诊断文件中每条 grasp 至少包含：
 
 ```python
 {
-  "scene_id": int,
-  "ann_id": int,
+  "scene_id": str,
+  "frame_id": str,
+  "camera": str,
   "grasp_index": int,
   "score": float,
+  "width": float,
   "collision": bool,
   "valid_contact": bool,
+  "non_empty_closing_region": bool,
+  "collision_free_and_valid_contact": bool,
+  "inner_count": int,
+  "object_id": int,
 }
 ```
 
 其中：
 
 ```text
-collision      对应 GraspNetAPI 内部 collision mask
-valid_contact  对应 GraspNetAPI 内部 closing region 非空判定
+collision      由 scene 点云与 17D grasp 的 gripper solid volume 几何检测得到
+valid_contact  由 closing region 内点数判断，默认 inner_count >= 1
 ```
 
 评估命令：
@@ -1411,55 +1418,49 @@ valid_contact  对应 GraspNetAPI 内部 closing region 非空判定
 ```bash
 python -m grasp6d_real.scripts.eval_graspnet \
   --config-name workspace/eval_graspnet_workspace \
-  eval.dump_dir=outputs/cvae_rs_dump \
-  eval.camera=realsense
+  evaluation.dump_dir=outputs/infer_cvae_rs \
+  workspace.output_dir=outputs/eval_graspnet_rs
 ```
 
 配置：
 
 ```yaml
-eval:
-  root: /data/graspnet
-  camera: realsense
-  split: custom
-  dump_dir: outputs/cvae_rs_dump
-  proc: 8
+dataset:
+  split: test
+
+evaluation:
+  dump_dir: outputs/infer_cvae_rs
   scene_ids: [25, 26, 27, 28, 29]
+  run_scene_eval: true
+  export_diagnostics: true
+  top_k: 50
+  max_width: 0.1
+  diagnostics:
+    empty_thresh: 0
+    finger_width: 0.004
+    depth_base: 0.02
+    height: 0.02
+    workspace_margin: 0.08
+    batch_size: 256
 ```
 
-如果要分别对训练集和测试集输出统计，评估工作区需要支持基于本地 scene split 自动展开 `scene_ids`：
-
-```yaml
-eval:
-  root: data/graspnet_raw
-  camera: realsense
-  split: custom
-  dump_dir: outputs/cvae_rs_dump
-  proc: 8
-  target_splits: [train, test]
-  scene_splits:
-    train: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
-    val: [20, 21, 22, 23, 24]
-    test: [25, 26, 27, 28, 29]
-```
-
-评估输出目录建议固定成：
+当前输出目录：
 
 ```text
-outputs/eval_graspnet/
-  train/
+outputs/eval_graspnet_rs/
+  resolved_config.yaml
+  summary.json
+  scene_summary.json
+  scene_eval/
+    scene_0025_accuracy.npy
+    ...
+  diagnostics/
+    dataset_summary.json
+    grasps.jsonl
     summary.json
-    scene_metrics.json
-    grasp_diagnostics.jsonl
-    grasp_diagnostics.csv
-  test/
-    summary.json
-    scene_metrics.json
-    grasp_diagnostics.jsonl
-    grasp_diagnostics.csv
 ```
 
-其中 `summary.json` 至少同时包含官方/现有 scene-level 汇总项和下面三个新增比例指标：
+其中诊断 `summary.json` 包含：
 
 ```python
 {

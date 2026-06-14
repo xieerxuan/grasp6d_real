@@ -45,7 +45,7 @@ def _make_grasp(translation: tuple[float, float, float], width: float) -> np.nda
     return np.concatenate([pose, np.array([width], dtype=np.float32)], axis=0)
 
 
-def test_diffusion_6dof_policy_uses_common_collision_then_top_k_chain() -> None:
+def test_diffusion_6dof_policy_uses_common_relaxed_pre_and_strict_final_collision_chain() -> None:
     sampled = torch.from_numpy(
         np.stack(
             [
@@ -108,9 +108,15 @@ def test_diffusion_6dof_policy_uses_common_collision_then_top_k_chain() -> None:
             "eta": 0.2,
         }
     ]
-    assert output.num_collision_free == 2
-    assert output.collision_keep_mask.tolist() == [False, True, True]
-    np.testing.assert_allclose(output.top_grasps_local[:, 0], np.array([0.04, 0.02], dtype=np.float32), atol=1.0e-6)
+    assert output.num_pre_collision_free == 3
+    assert output.pre_collision_keep_mask.tolist() == [True, True, True]
+    assert output.num_final_collision_free == 2
+    assert output.final_collision_keep_mask.tolist() == [False, True, True]
+    np.testing.assert_allclose(
+        output.pre_refine_grasps_local[:, 0],
+        np.array([0.10, 0.04, 0.02], dtype=np.float32),
+        atol=1.0e-6,
+    )
     np.testing.assert_allclose(output.grasps_local[:, 0], np.array([0.04, 0.02], dtype=np.float32), atol=1.0e-6)
 
 

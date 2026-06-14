@@ -25,6 +25,7 @@ def test_grasp_evaluator_forward_uses_pose_width_geometry() -> None:
         dropout=0.0,
         gripper_depth=0.03,
         gripper_height=0.02,
+        gripper_num_points=32,
     )
     points = torch.randn(3, 128, 3, dtype=torch.float32)
     pose = torch.from_numpy(
@@ -45,17 +46,17 @@ def test_grasp_evaluator_forward_uses_pose_width_geometry() -> None:
 
     assert tuple(output.logits.shape) == (3,)
     assert tuple(output.scores.shape) == (3,)
-    assert tuple(output.gripper_points.shape) == (3, 11, 3)
-    assert tuple(output.combined_points.shape) == (3, 139, 4)
+    assert tuple(output.gripper_points.shape) == (3, 32, 3)
+    assert tuple(output.combined_points.shape) == (3, 160, 4)
     assert tuple(output.object_feature.shape) == (3, 64)
     assert torch.isfinite(output.logits).all()
     assert torch.isfinite(output.scores).all()
     assert torch.all((output.scores >= 0.0) & (output.scores <= 1.0))
     assert torch.allclose(output.combined_points[:, :128, 3], torch.zeros(3, 128))
-    assert torch.allclose(output.combined_points[:, 128:, 3], torch.ones(3, 11))
+    assert torch.allclose(output.combined_points[:, 128:, 3], torch.ones(3, 32))
     assert torch.allclose(
-        output.gripper_points[0, 3] - output.gripper_points[0, 4],
-        torch.tensor([0.0, -0.04, 0.0]),
+        output.gripper_points[0, :, 1].amax() - output.gripper_points[0, :, 1].amin(),
+        torch.tensor(0.044),
         atol=1.0e-5,
     )
 
@@ -74,8 +75,8 @@ def test_grasp_evaluator_supports_single_sample_inputs() -> None:
 
     assert output.logits.ndim == 0
     assert output.scores.ndim == 0
-    assert tuple(output.gripper_points.shape) == (11, 3)
-    assert tuple(output.combined_points.shape) == (75, 4)
+    assert tuple(output.gripper_points.shape) == (128, 3)
+    assert tuple(output.combined_points.shape) == (192, 4)
     assert tuple(output.object_feature.shape) == (64,)
 
 

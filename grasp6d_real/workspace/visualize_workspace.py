@@ -6,6 +6,7 @@ from grasp6d_real.visualization.debug_panels import MultiPanelGraspVisualizer
 from grasp6d_real.visualization.open3d_vis import save_and_show_scene_cloud, save_rgb_depth_artifacts
 from grasp6d_real.visualization.prediction_panels import PredictionPanelVisualizer, prepare_prediction_visualization_data
 from grasp6d_real.visualization.processed_sample_vis import inspect_processed_sample
+from grasp6d_real.visualization.raw_sampler_grasp_vis import inspect_raw_sampler_grasps
 from grasp6d_real.workspace.base_workspace import BaseWorkspace
 import json
 
@@ -20,6 +21,8 @@ class VisualizeWorkspace(BaseWorkspace):
             return self._run_vis_debug_panels()
         if self.name == "vis_processed_sample":
             return self._run_vis_processed_sample()
+        if self.name == "vis_raw_sampler_grasp":
+            return self._run_vis_raw_sampler_grasp()
         if self.name == "vis_prediction":
             return self._run_vis_prediction()
 
@@ -136,6 +139,7 @@ class VisualizeWorkspace(BaseWorkspace):
             max_grasps_to_show=(
                 None if self.cfg.get("max_grasps_to_show") is None else int(self.cfg.get("max_grasps_to_show"))
             ),
+            gripper_line_width=float(self.cfg.get("gripper_line_width", 0.002)),
         )
 
         summary = self.summary()
@@ -152,11 +156,50 @@ class VisualizeWorkspace(BaseWorkspace):
         )
         return summary
 
+    def _run_vis_raw_sampler_grasp(self) -> dict:
+        result = inspect_raw_sampler_grasps(
+            dataset_root=self.cfg.dataset_root,
+            output_dir=self.output_dir,
+            scene_id=self.cfg.scene_id,
+            frame_id=self.cfg.frame_id,
+            object_id=int(self.cfg.get("object_id")),
+            camera=self.cfg.camera,
+            fric_coef_thresh=float(self.cfg.get("fric_coef_thresh", 0.4)),
+            open_window=bool(self.cfg.get("open_window", True)),
+            point_size=float(self.cfg.get("point_size", 2.0)),
+            max_grasps_to_show=(
+                None if self.cfg.get("max_grasps_to_show") is None else int(self.cfg.get("max_grasps_to_show"))
+            ),
+        )
+
+        selection = result["report"]["selection"]
+        object_cloud = result["report"]["object_cloud"]
+        sampler_grasps = result["report"]["sampler_grasps"]
+        summary = self.summary()
+        summary.update(
+            {
+                "dataset_root": str(self.cfg.dataset_root),
+                "scene_id": str(selection["scene_id"]),
+                "frame_id": str(selection["frame_id"]),
+                "camera": str(selection["camera"]),
+                "object_id": int(selection["object_id"]),
+                "raw_object_points": int(object_cloud["num_points"]),
+                "downsampled": bool(object_cloud["downsampled"]),
+                "num_sampler_grasps": int(sampler_grasps["num_total"]),
+                "num_grasps_shown": int(sampler_grasps["num_shown"]),
+                "artifacts": result["artifacts"],
+                "report_path": str(result["report_path"]),
+            }
+        )
+        return summary
+
     def _run_vis_prediction(self) -> dict:
         prediction_cfg = self.cfg.prediction
         nms_cfg = prediction_cfg.get("nms", {})
         translation_filter_cfg = prediction_cfg.get("translation_filter", {})
         collision_cfg = prediction_cfg.get("collision", {})
+        pre_collision_filter_cfg = collision_cfg.get("pre_filter", {})
+        final_collision_filter_cfg = collision_cfg.get("final_filter", {})
         open_window = bool(self.cfg.get("open_window", False))
         if not open_window:
             data = prepare_prediction_visualization_data(
@@ -175,6 +218,8 @@ class VisualizeWorkspace(BaseWorkspace):
                 num_inference_steps=prediction_cfg.get("num_inference_steps"),
                 eta=prediction_cfg.get("eta"),
                 top_k=int(prediction_cfg.get("top_k", 5)),
+                pre_refine_top_k=int(prediction_cfg.get("pre_refine_top_k", 30)),
+                final_top_k=int(prediction_cfg.get("final_top_k", prediction_cfg.get("top_k", 5))),
                 use_gradient_refine=bool(prediction_cfg.get("use_gradient_refine", False)),
                 outlier_method=str(prediction_cfg.get("outlier_method", "statistical")),
                 outlier_nb_neighbors=int(prediction_cfg.get("outlier_nb_neighbors", 20)),
@@ -202,6 +247,8 @@ class VisualizeWorkspace(BaseWorkspace):
                 collision_workspace_margin=float(collision_cfg.get("workspace_margin", 0.08)),
                 collision_batch_size=int(collision_cfg.get("batch_size", 256)),
                 collision_post_refine_check=bool(collision_cfg.get("post_refine_check", True)),
+                pre_collision_filter=dict(pre_collision_filter_cfg),
+                final_collision_filter=dict(final_collision_filter_cfg),
             )
             report = {
                 "selection": {
@@ -222,7 +269,9 @@ class VisualizeWorkspace(BaseWorkspace):
                 "num_object_points_sampled": int(data.num_object_points_sampled),
                 "num_sampled_grasps": int(data.prediction.sampled_grasps_local.shape[0]),
                 "num_collision_free_grasps": int(data.prediction.num_collision_free),
-                "num_pre_refine_top_grasps": int(data.prediction.top_grasps_local.shape[0]),
+                "num_pre_collision_free_grasps": int(data.prediction.num_pre_collision_free),
+                "num_pre_refine_candidate_grasps": int(data.prediction.pre_refine_grasps_local.shape[0]),
+                "num_final_collision_free_grasps": int(data.prediction.num_final_collision_free),
                 "num_final_grasps": int(data.prediction.grasps_local.shape[0]),
                 "best_scores": [float(x) for x in data.prediction.scores[: min(5, len(data.prediction.scores))]],
                 "best_grasp_local": data.prediction.grasps_local[0].astype(float).tolist()
@@ -274,6 +323,8 @@ class VisualizeWorkspace(BaseWorkspace):
             num_inference_steps=prediction_cfg.get("num_inference_steps"),
             eta=prediction_cfg.get("eta"),
             top_k=int(prediction_cfg.get("top_k", 5)),
+            pre_refine_top_k=int(prediction_cfg.get("pre_refine_top_k", 30)),
+            final_top_k=int(prediction_cfg.get("final_top_k", prediction_cfg.get("top_k", 5))),
             use_gradient_refine=bool(prediction_cfg.get("use_gradient_refine", False)),
             outlier_method=str(prediction_cfg.get("outlier_method", "statistical")),
             outlier_nb_neighbors=int(prediction_cfg.get("outlier_nb_neighbors", 20)),
@@ -299,6 +350,8 @@ class VisualizeWorkspace(BaseWorkspace):
             collision_workspace_margin=float(collision_cfg.get("workspace_margin", 0.08)),
             collision_batch_size=int(collision_cfg.get("batch_size", 256)),
             collision_post_refine_check=bool(collision_cfg.get("post_refine_check", True)),
+            pre_collision_filter=dict(pre_collision_filter_cfg),
+            final_collision_filter=dict(final_collision_filter_cfg),
             scene_width=int(self.cfg.get("window_width", 1680)),
             scene_height=int(self.cfg.get("window_height", 980)),
             open_window=open_window,

@@ -7889,3 +7889,57 @@
 [2026-06-14 01:04:46,357][TrainDiffusionSamplerWorkspace][INFO] - wandb logging enabled project=grasp6d-real name=train_diffusion_sampler_rs
 [2026-06-14 01:04:46,391][TrainDiffusionSamplerWorkspace][INFO] - resumed checkpoint=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_diffusion_sampler_rs/checkpoints/latest.pt epoch=30
 [2026-06-14 05:36:39,324][TrainDiffusionSamplerWorkspace][INFO] - completed mode=train
+[2026-06-14 14:29:47,193][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-14 14:29:47,193][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-14 14:29:47,193][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-14 14:29:47,239][TrainCVAEEvaluatorWorkspace][INFO] - workspace=TrainCVAEEvaluatorWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_evaluator_rs
+[2026-06-14 14:30:01,326][TrainCVAEEvaluatorWorkspace][INFO] - using balanced generated evaluator dataset split=train epoch_size=95242 positive_fraction=0.500 generated_negative_fraction=0.500 generated_samples=2948058
+[2026-06-14 14:30:06,017][TrainCVAEEvaluatorWorkspace][INFO] - wandb logging enabled project=grasp6d-real name=train_cvae_evaluator_rs
+[2026-06-14 14:30:06,040][TrainCVAEEvaluatorWorkspace][INFO] - resumed checkpoint=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_evaluator_rs/checkpoints/latest.pt epoch=200
+[2026-06-14 14:30:08,682][TrainCVAEEvaluatorWorkspace][INFO] - completed mode=train
+[2026-06-14 14:31:18,041][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-14 14:31:18,041][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-14 14:31:18,041][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-14 14:31:18,087][TrainCVAEEvaluatorWorkspace][INFO] - workspace=TrainCVAEEvaluatorWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_evaluator_rs
+[2026-06-14 14:31:32,290][TrainCVAEEvaluatorWorkspace][INFO] - using balanced generated evaluator dataset split=train epoch_size=95242 positive_fraction=0.500 generated_negative_fraction=0.500 generated_samples=2948058
+[2026-06-14 14:31:39,804][TrainCVAEEvaluatorWorkspace][INFO] - wandb logging enabled project=grasp6d-real name=train_cvae_evaluator_rs
+[2026-06-14 15:19:45,748][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-14 15:19:45,749][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-14 15:19:45,749][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-14 15:20:07,931][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-14 15:20:07,931][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-14 15:20:07,931][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-14 15:20:07,977][TrainCVAEEvaluatorWorkspace][INFO] - workspace=TrainCVAEEvaluatorWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_evaluator_rs
+[2026-06-14 15:20:10,646][TrainCVAEEvaluatorWorkspace][INFO] - using balanced generated evaluator dataset split=train epoch_size=95242 positive_fraction=0.500 generated_negative_fraction=0.500 generated_samples=100000
+[2026-06-14 15:20:15,649][TrainCVAEEvaluatorWorkspace][INFO] - wandb logging enabled project=grasp6d-real name=train_cvae_evaluator_rs
+[2026-06-14 15:44:40,978][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-14 15:44:40,978][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-14 15:44:40,978][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-14 15:44:41,024][TrainCVAEEvaluatorWorkspace][INFO] - workspace=TrainCVAEEvaluatorWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_evaluator_rs_regularized
+[2026-06-14 15:44:43,723][TrainCVAEEvaluatorWorkspace][INFO] - using balanced generated evaluator dataset split=train epoch_size=95242 positive_fraction=0.500 generated_negative_fraction=0.600 generated_samples=100000
+[2026-06-14 15:44:52,011][TrainCVAEEvaluatorWorkspace][INFO] - wandb logging enabled project=grasp6d-real name=train_cvae_evaluator_rs_regularized
+[2026-06-14 17:00:48,790][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-14 17:00:48,790][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-14 17:00:48,790][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-14 17:00:48,837][TrainCVAEEvaluatorWorkspace][INFO] - workspace=TrainCVAEEvaluatorWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_evaluator_rs_regularized
+[2026-06-14 17:00:59,840][TrainCVAEEvaluatorWorkspace][INFO] - wandb logging enabled project=grasp6d-real name=train_cvae_evaluator_rs_regularized
+[2026-06-14 17:00:59,855][TrainCVAEEvaluatorWorkspace][INFO] - resumed checkpoint=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_evaluator_rs_regularized/checkpoints/latest.pt epoch=13
+[2026-06-14 17:04:05,224][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-14 17:04:05,224][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-14 17:04:05,224][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-14 17:04:05,270][TrainCVAEEvaluatorWorkspace][INFO] - workspace=TrainCVAEEvaluatorWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_evaluator_rs_regularized
+[2026-06-14 17:04:09,918][TrainCVAEEvaluatorWorkspace][INFO] - wandb logging enabled project=grasp6d-real name=train_cvae_evaluator_rs_regularized
+[2026-06-14 17:04:09,938][TrainCVAEEvaluatorWorkspace][INFO] - resumed checkpoint=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_evaluator_rs_regularized/checkpoints/latest.pt epoch=14
+[2026-06-14 17:05:26,599][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-14 17:05:26,600][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-14 17:05:26,600][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-14 17:05:26,646][TrainCVAEEvaluatorWorkspace][INFO] - workspace=TrainCVAEEvaluatorWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_evaluator_rs_regularized
+[2026-06-14 17:05:42,139][TrainCVAEEvaluatorWorkspace][INFO] - wandb logging enabled project=grasp6d-real name=train_cvae_evaluator_rs_regularized
+[2026-06-14 17:53:44,304][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-14 17:53:44,304][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-14 17:53:44,305][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-14 17:53:44,345][TrainCVAEEvaluatorWorkspace][INFO] - checkpoint.overwrite=true; removing existing output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_evaluator_rs_regularized
+[2026-06-14 17:53:44,372][TrainCVAEEvaluatorWorkspace][INFO] - workspace=TrainCVAEEvaluatorWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_evaluator_rs_regularized
+[2026-06-14 17:53:47,030][TrainCVAEEvaluatorWorkspace][INFO] - using balanced generated evaluator dataset split=train epoch_size=95242 positive_fraction=0.500 generated_negative_fraction=0.600 generated_samples=100000
+[2026-06-14 17:53:50,922][TrainCVAEEvaluatorWorkspace][INFO] - wandb logging enabled project=grasp6d-real name=train_cvae_evaluator_rs_regularized
+[2026-06-14 21:55:50,799][TrainCVAEEvaluatorWorkspace][INFO] - completed mode=train

@@ -32,6 +32,8 @@ DEFAULT_COLLISION_DEPTH_BASE = 0.02
 DEFAULT_COLLISION_WORKSPACE_MARGIN = 0.08
 DEFAULT_COLLISION_BATCH_SIZE = 256
 DEFAULT_TRANSLATION_FILTER_MARGIN = 0.08
+DEFAULT_PRE_COLLISION_FINGER_WIDTH = 0.002
+DEFAULT_PRE_COLLISION_DEPTH_BASE = 0.01
 
 
 def _cfg_get(cfg: Any, key: str, default: Any) -> Any:
@@ -83,6 +85,17 @@ def _transform_grasps_local_to_camera(grasps_local: np.ndarray, T_local_to_cam: 
 
 
 @dataclass(frozen=True)
+class CollisionFilterConfig:
+    enabled: bool
+    empty_thresh: int
+    finger_width: float
+    depth_base: float
+    height: float
+    workspace_margin: float
+    batch_size: int
+
+
+@dataclass(frozen=True)
 class SixDoFGraspPolicyOutput:
     grasps_local: np.ndarray
     scores: np.ndarray
@@ -90,6 +103,13 @@ class SixDoFGraspPolicyOutput:
     grasp_group: GraspGroup
     sampled_grasps_local: np.ndarray
     sampled_scores: np.ndarray
+    pre_collision_grasps_local: np.ndarray
+    pre_collision_scores: np.ndarray
+    pre_collision_keep_mask: np.ndarray
+    pre_collision_mask: np.ndarray
+    pre_empty_mask: np.ndarray
+    pre_inner_counts: np.ndarray
+    num_pre_collision_free: int
     collision_free_grasps_local: np.ndarray
     collision_free_scores: np.ndarray
     collision_keep_mask: np.ndarray
@@ -97,8 +117,19 @@ class SixDoFGraspPolicyOutput:
     empty_mask: np.ndarray
     inner_counts: np.ndarray
     num_collision_free: int
+    pre_refine_grasps_local: np.ndarray
+    pre_refine_scores: np.ndarray
     top_grasps_local: np.ndarray
     top_scores: np.ndarray
+    refinement_candidate_grasps_local: np.ndarray
+    refinement_candidate_scores: np.ndarray
+    final_collision_grasps_local: np.ndarray
+    final_collision_scores: np.ndarray
+    final_collision_keep_mask: np.ndarray
+    final_collision_mask: np.ndarray
+    final_empty_mask: np.ndarray
+    final_inner_counts: np.ndarray
+    num_final_collision_free: int
     refined: bool
     selection_mode: str
 
@@ -117,7 +148,15 @@ class Base6DGraspPolicy:
         self.cfg = cfg
 
         self.num_grasp_samples = int(_cfg_get(_cfg_get(cfg, "sampler", {}), "num_grasps_per_object", 64))
-        self.top_k = int(_cfg_get(_cfg_get(cfg, "inference", {}), "top_k", self.num_grasp_samples))
+        inference_cfg = _cfg_get(cfg, "inference", {})
+        legacy_top_k = int(_cfg_get(inference_cfg, "top_k", self.num_grasp_samples))
+        self.pre_refine_top_k = int(_cfg_get(inference_cfg, "pre_refine_top_k", max(legacy_top_k, 30)))
+        self.final_top_k = int(_cfg_get(inference_cfg, "final_top_k", legacy_top_k))
+        self.top_k = self.final_top_k
+        if self.pre_refine_top_k <= 0:
+            raise ValueError(f"pre_refine_top_k must be positive, got {self.pre_refine_top_k}")
+        if self.final_top_k <= 0:
+            raise ValueError(f"final_top_k must be positive, got {self.final_top_k}")
         self.use_refiner = bool(_cfg_get(_cfg_get(cfg, "refiner", {}), "enabled", refiner is not None))
         self.gripper_depth = float(
             _cfg_get(cfg, "gripper_depth", _cfg_get(_cfg_get(cfg, "model", {}), "gripper_depth", DEFAULT_GRIPPER_DEPTH))
@@ -139,7 +178,6 @@ class Base6DGraspPolicy:
         rotation_thresh = float(_cfg_get(nms_cfg, "rotation_thresh", DEFAULT_NMS_ROTATION_THRESH_RAD))
         self.nms_rotation_thresh = rotation_thresh if rotation_thresh <= np.pi else float(np.deg2rad(rotation_thresh))
 
-        inference_cfg = _cfg_get(cfg, "inference", {})
         translation_filter_cfg = _cfg_get(inference_cfg, "translation_filter", {})
         self.translation_filter_enabled = bool(_cfg_get(translation_filter_cfg, "enabled", False))
         self.translation_filter_margin = float(
@@ -150,14 +188,48 @@ class Base6DGraspPolicy:
 
         collision_cfg = _cfg_get(inference_cfg, "collision", {})
         self.collision_enabled = bool(_cfg_get(collision_cfg, "enabled", False))
-        self.collision_empty_thresh = int(_cfg_get(collision_cfg, "empty_thresh", DEFAULT_COLLISION_EMPTY_THRESH))
-        self.collision_finger_width = float(_cfg_get(collision_cfg, "finger_width", DEFAULT_COLLISION_FINGER_WIDTH))
-        self.collision_depth_base = float(_cfg_get(collision_cfg, "depth_base", DEFAULT_COLLISION_DEPTH_BASE))
-        self.collision_workspace_margin = float(
-            _cfg_get(collision_cfg, "workspace_margin", DEFAULT_COLLISION_WORKSPACE_MARGIN)
-        )
         self.collision_batch_size = int(_cfg_get(collision_cfg, "batch_size", DEFAULT_COLLISION_BATCH_SIZE))
-        self.collision_post_refine_check = bool(_cfg_get(collision_cfg, "post_refine_check", True))
+        pre_collision_cfg = _cfg_get(collision_cfg, "pre_filter", {})
+        final_collision_cfg = _cfg_get(collision_cfg, "final_filter", {})
+        legacy_empty_thresh = int(_cfg_get(collision_cfg, "empty_thresh", DEFAULT_COLLISION_EMPTY_THRESH))
+        legacy_finger_width = float(_cfg_get(collision_cfg, "finger_width", DEFAULT_COLLISION_FINGER_WIDTH))
+        legacy_depth_base = float(_cfg_get(collision_cfg, "depth_base", DEFAULT_COLLISION_DEPTH_BASE))
+        legacy_workspace_margin = float(_cfg_get(collision_cfg, "workspace_margin", DEFAULT_COLLISION_WORKSPACE_MARGIN))
+        self.pre_collision_filter = CollisionFilterConfig(
+            enabled=bool(_cfg_get(pre_collision_cfg, "enabled", True)),
+            empty_thresh=int(_cfg_get(pre_collision_cfg, "empty_thresh", legacy_empty_thresh)),
+            finger_width=float(
+                _cfg_get(
+                    pre_collision_cfg,
+                    "finger_width",
+                    min(legacy_finger_width, DEFAULT_PRE_COLLISION_FINGER_WIDTH),
+                )
+            ),
+            depth_base=float(
+                _cfg_get(
+                    pre_collision_cfg,
+                    "depth_base",
+                    min(legacy_depth_base, DEFAULT_PRE_COLLISION_DEPTH_BASE),
+                )
+            ),
+            height=float(_cfg_get(pre_collision_cfg, "height", self.gripper_height)),
+            workspace_margin=float(_cfg_get(pre_collision_cfg, "workspace_margin", legacy_workspace_margin)),
+            batch_size=int(_cfg_get(pre_collision_cfg, "batch_size", self.collision_batch_size)),
+        )
+        self.final_collision_filter = CollisionFilterConfig(
+            enabled=bool(_cfg_get(final_collision_cfg, "enabled", _cfg_get(collision_cfg, "post_refine_check", True))),
+            empty_thresh=int(_cfg_get(final_collision_cfg, "empty_thresh", legacy_empty_thresh)),
+            finger_width=float(_cfg_get(final_collision_cfg, "finger_width", legacy_finger_width)),
+            depth_base=float(_cfg_get(final_collision_cfg, "depth_base", legacy_depth_base)),
+            height=float(_cfg_get(final_collision_cfg, "height", self.gripper_height)),
+            workspace_margin=float(_cfg_get(final_collision_cfg, "workspace_margin", legacy_workspace_margin)),
+            batch_size=int(_cfg_get(final_collision_cfg, "batch_size", self.collision_batch_size)),
+        )
+        self.collision_empty_thresh = self.final_collision_filter.empty_thresh
+        self.collision_finger_width = self.final_collision_filter.finger_width
+        self.collision_depth_base = self.final_collision_filter.depth_base
+        self.collision_workspace_margin = self.final_collision_filter.workspace_margin
+        self.collision_post_refine_check = self.final_collision_filter.enabled
 
         default_selection_mode = "evaluator" if evaluator is not None else "uniform"
         self.selection_mode = str(_cfg_get(inference_cfg, "selection_mode", default_selection_mode))
@@ -348,8 +420,9 @@ class Base6DGraspPolicy:
         T_local_to_cam: np.ndarray,
         object_id: int,
         collision_points: np.ndarray | None,
+        filter_cfg: CollisionFilterConfig,
     ) -> tuple[torch.Tensor, torch.Tensor, CollisionFilterResult | None]:
-        if not self.collision_enabled:
+        if not self.collision_enabled or not filter_cfg.enabled:
             return grasps_local, scores, None
 
         candidate_group, _ = self._candidate_grasp_group_from_local(
@@ -367,18 +440,76 @@ class Base6DGraspPolicy:
         result = filter_collision_free_grasps(
             candidate_group,
             collision_points_np,
-            empty_thresh=self.collision_empty_thresh,
-            finger_width=self.collision_finger_width,
-            depth_base=self.collision_depth_base,
-            height=self.gripper_height,
-            workspace_margin=self.collision_workspace_margin,
-            batch_size=self.collision_batch_size,
+            empty_thresh=filter_cfg.empty_thresh,
+            finger_width=filter_cfg.finger_width,
+            depth_base=filter_cfg.depth_base,
+            height=filter_cfg.height,
+            workspace_margin=filter_cfg.workspace_margin,
+            batch_size=filter_cfg.batch_size,
         )
         keep_indices = np.flatnonzero(result.keep_mask).astype(np.int64, copy=False)
         if keep_indices.size == 0:
             return grasps_local[:0], scores[:0], result
         indices_tensor = torch.as_tensor(keep_indices, dtype=torch.long, device=grasps_local.device)
         return grasps_local.index_select(0, indices_tensor), scores.index_select(0, indices_tensor), result
+
+    def run_pre_collision_filter(
+        self,
+        *,
+        points_local: torch.Tensor,
+        grasps_local: torch.Tensor,
+        scores: torch.Tensor,
+        T_local_to_cam: np.ndarray,
+        object_id: int,
+        collision_points: np.ndarray | None,
+    ) -> tuple[torch.Tensor, torch.Tensor, CollisionFilterResult | None]:
+        return self._filter_collision_free(
+            points_local=points_local,
+            grasps_local=grasps_local,
+            scores=scores,
+            T_local_to_cam=T_local_to_cam,
+            object_id=object_id,
+            collision_points=collision_points,
+            filter_cfg=self.pre_collision_filter,
+        )
+
+    def run_final_collision_filter(
+        self,
+        *,
+        points_local: torch.Tensor,
+        grasps_local: torch.Tensor,
+        scores: torch.Tensor,
+        T_local_to_cam: np.ndarray,
+        object_id: int,
+        collision_points: np.ndarray | None,
+    ) -> tuple[torch.Tensor, torch.Tensor, CollisionFilterResult | None]:
+        return self._filter_collision_free(
+            points_local=points_local,
+            grasps_local=grasps_local,
+            scores=scores,
+            T_local_to_cam=T_local_to_cam,
+            object_id=object_id,
+            collision_points=collision_points,
+            filter_cfg=self.final_collision_filter,
+        )
+
+    def select_pre_refine_candidates(
+        self,
+        grasps_local: torch.Tensor,
+        scores: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        if grasps_local.shape[0] == 0:
+            return grasps_local, scores
+        return self.select_top_k(grasps_local, scores, top_k=self.pre_refine_top_k)
+
+    def select_final_grasps(
+        self,
+        grasps_local: torch.Tensor,
+        scores: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        if grasps_local.shape[0] == 0:
+            return grasps_local, scores
+        return self.select_top_k(grasps_local, scores, top_k=self.final_top_k)
 
     def predict_object_grasps(
         self,
@@ -410,7 +541,7 @@ class Base6DGraspPolicy:
         points = _ensure_points_tensor(points_local)
         sampled = self.sample_grasps(points)
         sampled_scores = self.score_grasps(points, sampled, oracle_grasps_17d_local=oracle_grasps_17d_local)
-        collision_free_grasps, collision_free_scores, collision_result = self._filter_collision_free(
+        pre_collision_grasps, pre_collision_scores, pre_collision_result = self.run_pre_collision_filter(
             points_local=points,
             grasps_local=sampled,
             scores=sampled_scores,
@@ -418,30 +549,31 @@ class Base6DGraspPolicy:
             object_id=object_id,
             collision_points=collision_points,
         )
-        if collision_free_grasps.shape[0] == 0:
-            top_grasps = collision_free_grasps
-            top_scores = collision_free_scores
+        pre_refine_grasps, pre_refine_scores = self.select_pre_refine_candidates(
+            pre_collision_grasps,
+            pre_collision_scores,
+        )
+        if self.refiner is None or not self.use_refiner or pre_refine_grasps.shape[0] == 0:
+            refinement_candidate_grasps, refinement_candidate_scores, refined = pre_refine_grasps, pre_refine_scores, False
         else:
-            top_grasps, top_scores = self.select_top_k(collision_free_grasps, collision_free_scores, top_k=self.top_k)
-        if self.refiner is None or not self.use_refiner or top_grasps.shape[0] == 0:
-            refined_grasps, refined_scores, refined = top_grasps, top_scores, False
-        else:
-            refined_grasps, refined_scores, refined = self.refine_grasps(points, top_grasps)
-            refined_grasps, refined_scores = self._sort_by_score(refined_grasps, refined_scores)
-            if self.collision_enabled and self.collision_post_refine_check and refined_grasps.shape[0] > 0:
-                refined_grasps, refined_scores, _ = self._filter_collision_free(
-                    points_local=points,
-                    grasps_local=refined_grasps,
-                    scores=refined_scores,
-                    T_local_to_cam=T_local_to_cam,
-                    object_id=object_id,
-                    collision_points=collision_points,
-                )
-                if refined_grasps.shape[0] > 0:
-                    refined_grasps, refined_scores = self.select_top_k(refined_grasps, refined_scores, top_k=self.top_k)
+            refinement_candidate_grasps, refinement_candidate_scores, refined = self.refine_grasps(points, pre_refine_grasps)
+            refinement_candidate_grasps, refinement_candidate_scores = self._sort_by_score(
+                refinement_candidate_grasps,
+                refinement_candidate_scores,
+            )
 
-        grasps_local_np = _as_numpy_batch(refined_grasps, name="refined_grasps", last_dim=10)
-        scores_np = np.asarray(refined_scores.detach().cpu().numpy(), dtype=np.float32).reshape(-1)
+        final_collision_grasps, final_collision_scores, final_collision_result = self.run_final_collision_filter(
+            points_local=points,
+            grasps_local=refinement_candidate_grasps,
+            scores=refinement_candidate_scores,
+            T_local_to_cam=T_local_to_cam,
+            object_id=object_id,
+            collision_points=collision_points,
+        )
+        final_grasps, final_scores = self.select_final_grasps(final_collision_grasps, final_collision_scores)
+
+        grasps_local_np = _as_numpy_batch(final_grasps, name="final_grasps", last_dim=10)
+        scores_np = np.asarray(final_scores.detach().cpu().numpy(), dtype=np.float32).reshape(-1)
         grasps_camera_np = _transform_grasps_local_to_camera(grasps_local_np, T_local_to_cam)
         grasp_group = self.grasps_to_grasp_group(
             grasps_camera_np,
@@ -468,18 +600,34 @@ class Base6DGraspPolicy:
             grasps_camera_np = np.zeros((0, 10), dtype=np.float32)
             scores_np = np.zeros((0,), dtype=np.float32)
 
-        if collision_result is None:
-            collision_keep_mask = np.ones(sampled.shape[0], dtype=bool)
-            collision_mask = np.zeros(sampled.shape[0], dtype=bool)
-            empty_mask = np.zeros(sampled.shape[0], dtype=bool)
-            inner_counts = np.zeros(sampled.shape[0], dtype=np.int32)
-            num_collision_free = int(sampled.shape[0])
-        else:
-            collision_keep_mask = collision_result.keep_mask.astype(bool, copy=True)
-            collision_mask = collision_result.collision_mask.astype(bool, copy=True)
-            empty_mask = collision_result.empty_mask.astype(bool, copy=True)
-            inner_counts = collision_result.inner_counts.astype(np.int32, copy=True)
-            num_collision_free = int(collision_result.num_collision_free)
+        def _collision_arrays(
+            result: CollisionFilterResult | None,
+            *,
+            num_input: int,
+        ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, int]:
+            if result is None:
+                return (
+                    np.ones(num_input, dtype=bool),
+                    np.zeros(num_input, dtype=bool),
+                    np.zeros(num_input, dtype=bool),
+                    np.zeros(num_input, dtype=np.int32),
+                    int(num_input),
+                )
+            return (
+                result.keep_mask.astype(bool, copy=True),
+                result.collision_mask.astype(bool, copy=True),
+                result.empty_mask.astype(bool, copy=True),
+                result.inner_counts.astype(np.int32, copy=True),
+                int(result.num_collision_free),
+            )
+
+        pre_keep_mask, pre_collision_mask, pre_empty_mask, pre_inner_counts, num_pre_collision_free = _collision_arrays(
+            pre_collision_result,
+            num_input=sampled.shape[0],
+        )
+        final_keep_mask, final_collision_mask, final_empty_mask, final_inner_counts, num_final_collision_free = (
+            _collision_arrays(final_collision_result, num_input=refinement_candidate_grasps.shape[0])
+        )
 
         return SixDoFGraspPolicyOutput(
             grasps_local=grasps_local_np,
@@ -488,19 +636,52 @@ class Base6DGraspPolicy:
             grasp_group=grasp_group,
             sampled_grasps_local=_as_numpy_batch(sampled, name="sampled", last_dim=10),
             sampled_scores=np.asarray(sampled_scores.detach().cpu().numpy(), dtype=np.float32).reshape(-1),
+            pre_collision_grasps_local=_as_numpy_batch(
+                pre_collision_grasps,
+                name="pre_collision_grasps",
+                last_dim=10,
+            ),
+            pre_collision_scores=np.asarray(pre_collision_scores.detach().cpu().numpy(), dtype=np.float32).reshape(-1),
+            pre_collision_keep_mask=pre_keep_mask,
+            pre_collision_mask=pre_collision_mask,
+            pre_empty_mask=pre_empty_mask,
+            pre_inner_counts=pre_inner_counts,
+            num_pre_collision_free=num_pre_collision_free,
             collision_free_grasps_local=_as_numpy_batch(
-                collision_free_grasps,
+                pre_collision_grasps,
                 name="collision_free_grasps",
                 last_dim=10,
             ),
-            collision_free_scores=np.asarray(collision_free_scores.detach().cpu().numpy(), dtype=np.float32).reshape(-1),
-            collision_keep_mask=collision_keep_mask,
-            collision_mask=collision_mask,
-            empty_mask=empty_mask,
-            inner_counts=inner_counts,
-            num_collision_free=num_collision_free,
-            top_grasps_local=_as_numpy_batch(top_grasps, name="top_grasps", last_dim=10),
-            top_scores=np.asarray(top_scores.detach().cpu().numpy(), dtype=np.float32).reshape(-1),
+            collision_free_scores=np.asarray(pre_collision_scores.detach().cpu().numpy(), dtype=np.float32).reshape(-1),
+            collision_keep_mask=pre_keep_mask,
+            collision_mask=pre_collision_mask,
+            empty_mask=pre_empty_mask,
+            inner_counts=pre_inner_counts,
+            num_collision_free=num_pre_collision_free,
+            pre_refine_grasps_local=_as_numpy_batch(pre_refine_grasps, name="pre_refine_grasps", last_dim=10),
+            pre_refine_scores=np.asarray(pre_refine_scores.detach().cpu().numpy(), dtype=np.float32).reshape(-1),
+            top_grasps_local=_as_numpy_batch(pre_refine_grasps, name="top_grasps", last_dim=10),
+            top_scores=np.asarray(pre_refine_scores.detach().cpu().numpy(), dtype=np.float32).reshape(-1),
+            refinement_candidate_grasps_local=_as_numpy_batch(
+                refinement_candidate_grasps,
+                name="refinement_candidate_grasps",
+                last_dim=10,
+            ),
+            refinement_candidate_scores=np.asarray(
+                refinement_candidate_scores.detach().cpu().numpy(),
+                dtype=np.float32,
+            ).reshape(-1),
+            final_collision_grasps_local=_as_numpy_batch(
+                final_collision_grasps,
+                name="final_collision_grasps",
+                last_dim=10,
+            ),
+            final_collision_scores=np.asarray(final_collision_scores.detach().cpu().numpy(), dtype=np.float32).reshape(-1),
+            final_collision_keep_mask=final_keep_mask,
+            final_collision_mask=final_collision_mask,
+            final_empty_mask=final_empty_mask,
+            final_inner_counts=final_inner_counts,
+            num_final_collision_free=num_final_collision_free,
             refined=refined,
             selection_mode=self.selection_mode,
         )

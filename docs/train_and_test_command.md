@@ -21,6 +21,7 @@ data/graspnet_pointcloud/
 
 - [processed_dataset_format.md](/home/waterbear/User_XEX/Projects/grasp6d_real/docs/processed_dataset_format.md:1)
 - [graspnet_pointcloud_dataset_guide.md](/home/waterbear/User_XEX/Projects/grasp6d_real/docs/graspnet_pointcloud_dataset_guide.md:1)
+- [generated_evaluator_dataset.md](/home/waterbear/User_XEX/Projects/grasp6d_real/docs/generated_evaluator_dataset.md:1)
 
 ## 1. Hydra 参数规则
 
@@ -345,7 +346,7 @@ python -m grasp6d_real.scripts.eval_graspnet \
 配置文件：
 [configs/workspace/eval_graspnet_workspace.yaml](/home/waterbear/User_XEX/Projects/grasp6d_real/configs/workspace/eval_graspnet_workspace.yaml:1)
 
-当前实现状态：`EvalGraspNetWorkspace` 目前仍是骨架实现，只会完成 workspace 初始化、保存 `resolved_config.yaml`、打印 `eval workspace skeleton ready` 并返回 summary；尚未调用 GraspNetAPI，也尚未读取 dump 做 scene-level 指标汇总。
+`EvalGraspNetWorkspace` 会读取 `evaluation.dump_dir` 下的 `scene_xxxx/realsense/xxxx.npy` 预测结果。默认对 `scene_0025` 到 `scene_0029` 调用 `GraspNetEval.eval_scene`，保存 scene-level accuracy 与 `scene_summary.json`；同时基于 scene RGB-D 点云导出逐 grasp 的碰撞和 closing-region 诊断，保存 `diagnostics/grasps.jsonl`、`diagnostics/summary.json` 和顶层 `summary.json`。
 
 当前可运行的 smoke 命令：
 
@@ -353,18 +354,14 @@ python -m grasp6d_real.scripts.eval_graspnet \
 python -m grasp6d_real.scripts.eval_graspnet \
   --config-name workspace/eval_graspnet_workspace \
   workspace.output_dir=outputs/eval_graspnet_smoke \
-  evaluation.dump_dir=outputs/infer_cvae_rs
+  evaluation.dump_dir=outputs/infer_cvae_rs \
+  evaluation.run_scene_eval=false \
+  evaluation.export_diagnostics=true \
+  evaluation.max_frames=1 \
+  evaluation.diagnostics.allow_missing=true
 ```
 
-已在配置中预留的评估参数：
-
-- `workspace.output_dir`：评估 workspace 输出目录；默认 `outputs/eval_graspnet_rs`。
-- `workspace.seed`：随机种子。
-- `workspace.device`：运行设备。当前骨架实现尚未使用模型或 GPU。
-- `evaluation.dump_dir`：待评估的预测 dump 目录；默认 `outputs/infer_cvae_rs`。当前骨架实现尚未读取该目录。
-- `dataset.*`：默认使用 scene-level 配置 [configs/dataset/graspnet_realsense_scene.yaml](/home/waterbear/User_XEX/Projects/grasp6d_real/configs/dataset/graspnet_realsense_scene.yaml:1)。当前骨架实现尚未调用本地 GraspNet split / scene 扫描。
-
-后续本地 GraspNet evaluation 完整实现后，预期命令形态会类似：
+完整本地评估命令：
 
 ```bash
 python -m grasp6d_real.scripts.eval_graspnet \
@@ -372,6 +369,28 @@ python -m grasp6d_real.scripts.eval_graspnet \
   evaluation.dump_dir=outputs/infer_cvae_rs \
   workspace.output_dir=outputs/eval_graspnet_rs
 ```
+
+常用评估参数：
+
+- `workspace.output_dir`：评估 workspace 输出目录；默认 `outputs/eval_graspnet_rs`。
+- `workspace.seed`：随机种子。
+- `workspace.device`：运行设备；评估适配层主要使用 CPU 和 GraspNetAPI。
+- `evaluation.dump_dir`：待评估的预测 dump 目录；默认 `outputs/infer_cvae_rs`。
+- `evaluation.scene_ids`：默认 `[25, 26, 27, 28, 29]`。
+- `evaluation.run_scene_eval`：是否调用官方 `GraspNetEval.eval_scene`。
+- `evaluation.export_diagnostics`：是否导出逐 grasp 诊断。
+- `evaluation.top_k`：官方 scene evaluation 的 TOP_K，默认 `50`。
+- `evaluation.max_width`：传给 `GraspNetEval.eval_scene` 的最大夹爪宽度，默认 `0.1`。
+- `evaluation.max_frames`：诊断导出的最大 frame 数；只影响本地诊断，不改变官方 `eval_scene` 的 256 帧遍历。
+- `evaluation.diagnostics.empty_thresh`：closing region 最小点数阈值。`valid_contact` 使用 `inner_count >= max(1, empty_thresh)` 判断。
+- `evaluation.diagnostics.allow_missing`：诊断阶段遇到缺失 dump 时是否按空预测处理。
+- `dataset.*`：默认使用 scene-level 配置 [configs/dataset/graspnet_realsense_scene.yaml](/home/waterbear/User_XEX/Projects/grasp6d_real/configs/dataset/graspnet_realsense_scene.yaml:1)，并覆盖为 `split: test`。
+
+诊断汇总指标口径：
+
+- `collision_grasp_ratio = num_collision / num_grasps`
+- `non_empty_closing_region_ratio = num_valid_contact / num_grasps`
+- `collision_free_and_valid_contact_ratio = num_collision_free_and_valid_contact / num_grasps`
 
 ## 6. 通用参数说明
 
@@ -406,7 +425,51 @@ Evaluator 额外使用以下负样本相关参数：
 - `dataset.min_negative_translation`：负样本相对正样本的最小平移扰动。
 - `dataset.score_positive_threshold`：GT grasp score 大于该阈值时视为正样本候选。
 
-scene-level 推理 / 评估默认来自 [configs/dataset/graspnet_realsense_scene.yaml](/home/waterbear/User_XEX/Projects/grasp6d_real/configs/dataset/graspnet_realsense_scene.yaml:1)，当前 infer / eval workspace 骨架尚未真正使用这些字段。
+Evaluator 还可以混合 on-generator hard negatives。先用 sampler checkpoint 生成数据：
+
+```bash
+python -m grasp6d_real.scripts.generate_evaluator_hard_negatives \
+  --processed-root data/graspnet_pointcloud \
+  --sampler-checkpoint outputs/train_cvae_sampler_rs/checkpoints/best.pt \
+  --output-root data/graspnet_generated_evaluator \
+  --split train \
+  --object-batch-size 16 \
+  --torch-threads 24 \
+  --num-grasps-per-object 32 \
+  --max-kept-per-object 4 \
+  --target-samples 100000 \
+  --shard-size 8192 \
+  --max-cached-shards 64 \
+  --overwrite
+```
+
+再训练 evaluator：
+
+```bash
+python -m grasp6d_real.scripts.train \
+  --config-name workspace/train_cvae_evaluator_workspace \
+  dataset.generated.enabled=true \
+  dataset.generated.root=data/graspnet_generated_evaluator
+```
+
+开启后默认不是按 generated 数据量 concat，而是使用 balanced sampler：
+
+```text
+50% original GT positive
+25% original synthetic negative
+25% generated hard negative
+```
+
+可调整负样本内部比例：
+
+```bash
+dataset.generated.balanced.synthetic_negative_fraction=0.25 \
+dataset.generated.balanced.generated_negative_fraction=0.75
+```
+
+相关格式和阈值见 [generated_evaluator_dataset.md](/home/waterbear/User_XEX/Projects/grasp6d_real/docs/generated_evaluator_dataset.md:1)。
+
+scene-level 推理 / 评估默认来自 [configs/dataset/graspnet_realsense_scene.yaml](/home/waterbear/User_XEX/Projects/grasp6d_real/configs/dataset/graspnet_realsense_scene.yaml:1)。`InferCVAEWorkspace` 和 `EvalGraspNetWorkspace` 都通过该配置读取 frame index、camera、split、scene/frame 过滤参数。
 
 ### 6.3 train
 

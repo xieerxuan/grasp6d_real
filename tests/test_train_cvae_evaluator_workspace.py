@@ -3,16 +3,26 @@ from __future__ import annotations
 import json
 import sys
 import types
+from dataclasses import asdict
 from pathlib import Path
 
+import numpy as np
 import torch
 from hydra import compose, initialize_config_dir
 from torch.utils.data import BatchSampler
 from torch.utils.data import Subset
 
 from grasp6d_real.common.config import config_root, instantiate_workspace
-from grasp6d_real.dataset import EvaluatorDataset
-from grasp6d_real.workspace.train_cvae_evaluator_workspace import ShardBatchSampler, TrainCVAEEvaluatorWorkspace
+from grasp6d_real.dataset import BalancedEvaluatorDataset, EvaluatorDataset
+from grasp6d_real.dataset.generated_evaluator_dataset import (
+    GENERATED_EVALUATOR_FORMAT_VERSION,
+    GeneratedEvaluatorRecord,
+)
+from grasp6d_real.workspace.train_cvae_evaluator_workspace import (
+    BalancedEvaluatorBatchSampler,
+    ShardBatchSampler,
+    TrainCVAEEvaluatorWorkspace,
+)
 
 
 def _small_evaluator_overrides(tmp_path: Path) -> list[str]:
@@ -148,6 +158,167 @@ def test_train_cvae_evaluator_workspace_disables_shard_batch_sampler_in_overfit(
     assert workspace.train_loader is not None
     assert not isinstance(workspace.train_loader.batch_sampler, ShardBatchSampler)
     assert isinstance(workspace.train_loader.batch_sampler, BatchSampler)
+
+
+def _write_generated_fixture(root: Path, *, num_points: int = 1024) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "shards").mkdir()
+    points = np.zeros((2, num_points, 3), dtype=np.float32)
+    grasp = np.zeros((2, 10), dtype=np.float32)
+    grasp[:, 3] = 1.0
+    grasp[:, 7] = 1.0
+    grasp[:, 9] = 0.04
+    np.savez_compressed(
+        root / "shards" / "shard_000000.npz",
+        sample_id=np.asarray(["scene_0000_0000_object_001_gen_0000", "scene_0000_0000_object_001_gen_0001"]),
+        source_sample_id=np.asarray(["scene_0000_0000_object_001", "scene_0000_0000_object_001"]),
+        scene_id=np.asarray(["scene_0000", "scene_0000"]),
+        frame_id=np.asarray(["0000", "0000"]),
+        camera=np.asarray(["realsense", "realsense"]),
+        object_id=np.asarray([1, 1], dtype=np.int32),
+        points_local=points,
+        grasp=grasp,
+        label=np.asarray([0.0, 0.0], dtype=np.float32),
+        label_reason=np.asarray(["collision", "far_from_gt"]),
+        sampler_score=np.asarray([1.0, 1.0], dtype=np.float32),
+        collision=np.asarray([True, False], dtype=bool),
+        empty=np.asarray([False, False], dtype=bool),
+        inner_count=np.asarray([3, 5], dtype=np.int32),
+        nearest_gt_distance=np.asarray([0.1, 0.09], dtype=np.float32),
+        nearest_gt_rotation_error=np.asarray([1.0, 1.2], dtype=np.float32),
+        nearest_gt_width_error=np.asarray([0.05, 0.05], dtype=np.float32),
+        nearest_gt_score=np.asarray([0.2, 0.2], dtype=np.float32),
+    )
+    records = [
+        GeneratedEvaluatorRecord(
+            sample_id=f"scene_0000_0000_object_001_gen_{index:04d}",
+            source_sample_id="scene_0000_0000_object_001",
+            shard_id=0,
+            shard_path="shards/shard_000000.npz",
+            sample_offset=index,
+            scene_id="scene_0000",
+            split="train",
+            frame_id="0000",
+            camera="realsense",
+            object_id=1,
+            label=0.0,
+            label_reason="collision" if index == 0 else "far_from_gt",
+        )
+        for index in range(2)
+    ]
+    (root / "index.jsonl").write_text(
+        "\n".join(json.dumps(asdict(record), ensure_ascii=True, sort_keys=True) for record in records) + "\n",
+        encoding="utf-8",
+    )
+    (root / "meta.json").write_text(
+        json.dumps(
+            {
+                "dataset_format_version": GENERATED_EVALUATOR_FORMAT_VERSION,
+                "camera": "realsense",
+                "num_points": num_points,
+                "num_samples": 2,
+                "gripper_depth": 0.02,
+                "gripper_height": 0.02,
+            },
+            ensure_ascii=True,
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_train_cvae_evaluator_workspace_uses_balanced_dataset_when_generated_enabled(tmp_path: Path) -> None:
+    generated_root = tmp_path / "generated"
+    _write_generated_fixture(generated_root)
+
+    with initialize_config_dir(version_base=None, config_dir=str(config_root())):
+        cfg = compose(
+            config_name="workspace/train_cvae_evaluator_workspace",
+            overrides=[
+                f"workspace.output_dir={(tmp_path / 'out').as_posix()}",
+                "workspace.device=cpu",
+                "train.batch_size=8",
+                "train.num_workers=0",
+                "train.max_epochs=1",
+                "train.shard_batch_sampler=true",
+                "logging.progress_bar=false",
+                "logging.wandb.enabled=false",
+                "dataset.generated.enabled=true",
+                f"dataset.generated.root={generated_root.as_posix()}",
+                "dataset.generated.max_samples=2",
+                "dataset.generated.balanced.epoch_size=64",
+                "model.encoder.hidden_dims=[16,16,32,32]",
+                "model.encoder.global_feature_dim=64",
+                "model.encoder.use_batch_norm=false",
+                "model.encoder.enable_input_transform=false",
+                "model.encoder.enable_feature_transform=false",
+                "model.hidden_dims=[32,16]",
+                "model.dropout=0.0",
+            ],
+        )
+    workspace = instantiate_workspace(cfg)
+    workspace.setup()
+
+    assert workspace.train_loader is not None
+    assert isinstance(workspace.train_loader.dataset, BalancedEvaluatorDataset)
+    assert len(workspace.train_loader.dataset) == 64
+    assert isinstance(workspace.train_loader.batch_sampler, BalancedEvaluatorBatchSampler)
+    batch = next(iter(workspace.train_loader))
+    positive_count = int((batch["label"] > 0.5).sum().item())
+    negative_count = int((batch["label"] < 0.5).sum().item())
+    assert positive_count == negative_count == 4
+    assert batch["balanced_source"].count("positive") == 4
+    assert batch["balanced_source"].count("generated_negative") == 2
+    assert batch["balanced_source"].count("synthetic_negative") == 2
+
+
+def test_balanced_evaluator_batch_sampler_keeps_expected_source_mix(tmp_path: Path) -> None:
+    generated_root = tmp_path / "generated"
+    _write_generated_fixture(generated_root)
+
+    with initialize_config_dir(version_base=None, config_dir=str(config_root())):
+        cfg = compose(
+            config_name="workspace/train_cvae_evaluator_workspace",
+            overrides=[
+                f"workspace.output_dir={(tmp_path / 'out').as_posix()}",
+                "workspace.device=cpu",
+                "train.batch_size=8",
+                "train.num_workers=0",
+                "train.max_epochs=1",
+                "train.shard_batch_sampler=true",
+                "logging.progress_bar=false",
+                "logging.wandb.enabled=false",
+                "dataset.generated.enabled=true",
+                f"dataset.generated.root={generated_root.as_posix()}",
+                "dataset.generated.max_samples=2",
+                "dataset.generated.balanced.epoch_size=16",
+                "dataset.generated.balanced.positive_fraction=0.5",
+                "dataset.generated.balanced.synthetic_negative_fraction=0.5",
+                "dataset.generated.balanced.generated_negative_fraction=0.5",
+                "model.encoder.hidden_dims=[16,16,32,32]",
+                "model.encoder.global_feature_dim=64",
+                "model.encoder.use_batch_norm=false",
+                "model.encoder.enable_input_transform=false",
+                "model.encoder.enable_feature_transform=false",
+                "model.hidden_dims=[32,16]",
+                "model.dropout=0.0",
+            ],
+        )
+    workspace = instantiate_workspace(cfg)
+    workspace.setup()
+
+    assert workspace.train_loader is not None
+    sampler = workspace.train_loader.batch_sampler
+    assert isinstance(sampler, BalancedEvaluatorBatchSampler)
+    sampler.set_epoch(3)
+    batches = list(iter(sampler))
+    assert len(batches) == 2
+
+    dataset = workspace.train_loader.dataset
+    assert isinstance(dataset, BalancedEvaluatorDataset)
+    first_batch = [dataset[index]["balanced_source"] for index in batches[0]]
+    assert first_batch.count("positive") == 4
+    assert first_batch.count("synthetic_negative") == 2
+    assert first_batch.count("generated_negative") == 2
 
 
 def test_evaluator_binary_auc_handles_ties() -> None:

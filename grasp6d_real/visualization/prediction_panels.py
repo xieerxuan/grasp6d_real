@@ -227,6 +227,7 @@ def _instantiate_evaluator_from_checkpoint(
         grasp_dim=int(_cfg_get(model_cfg, "grasp_dim", 10)),
         gripper_depth=float(_cfg_get(model_cfg, "gripper_depth", DEFAULT_GRIPPER_DEPTH)),
         gripper_height=float(_cfg_get(model_cfg, "gripper_height", DEFAULT_GRIPPER_HEIGHT)),
+        gripper_num_points=int(_cfg_get(model_cfg, "gripper_num_points", 11)),
     ).to(device)
     model.load_state_dict(checkpoint["model"])
     model.eval()
@@ -324,6 +325,8 @@ def prepare_prediction_visualization_data(
     num_inference_steps: int | None = None,
     eta: float | None = None,
     top_k: int = 5,
+    pre_refine_top_k: int = 30,
+    final_top_k: int | None = None,
     use_gradient_refine: bool = False,
     outlier_method: str = "statistical",
     outlier_nb_neighbors: int = 20,
@@ -349,6 +352,8 @@ def prepare_prediction_visualization_data(
     collision_workspace_margin: float = 0.08,
     collision_batch_size: int = 256,
     collision_post_refine_check: bool = True,
+    pre_collision_filter: dict[str, object] | None = None,
+    final_collision_filter: dict[str, object] | None = None,
 ) -> PredictionVisualizationData:
     frame = load_rgbd_frame(dataset_root=dataset_root, scene_id=scene_id, frame_id=frame_id, camera=camera)
     if int(object_id) not in frame.object_ids:
@@ -453,6 +458,8 @@ def prepare_prediction_visualization_data(
             "sampler": sampler_policy_cfg,
             "inference": {
                 "top_k": int(top_k),
+                "pre_refine_top_k": int(pre_refine_top_k),
+                "final_top_k": int(top_k if final_top_k is None else final_top_k),
                 "selection_mode": selection_mode_value,
                 "oracle": {
                     "distance_weight": float(oracle_distance_weight),
@@ -475,6 +482,8 @@ def prepare_prediction_visualization_data(
                     "workspace_margin": float(collision_workspace_margin),
                     "batch_size": int(collision_batch_size),
                     "post_refine_check": bool(collision_post_refine_check),
+                    "pre_filter": {} if pre_collision_filter is None else dict(pre_collision_filter),
+                    "final_filter": {} if final_collision_filter is None else dict(final_collision_filter),
                 },
             },
             "refiner": {"enabled": bool(use_gradient_refine), "width_range": list(refiner_width_range)},
@@ -586,6 +595,8 @@ class PredictionPanelVisualizer:
         num_inference_steps: int | None = None,
         eta: float | None = None,
         top_k: int = 5,
+        pre_refine_top_k: int = 30,
+        final_top_k: int | None = None,
         use_gradient_refine: bool = False,
         outlier_method: str = "statistical",
         outlier_nb_neighbors: int = 20,
@@ -611,6 +622,8 @@ class PredictionPanelVisualizer:
         collision_workspace_margin: float = 0.08,
         collision_batch_size: int = 256,
         collision_post_refine_check: bool = True,
+        pre_collision_filter: dict[str, object] | None = None,
+        final_collision_filter: dict[str, object] | None = None,
         scene_width: int = 1680,
         scene_height: int = 980,
         open_window: bool = False,
@@ -635,6 +648,8 @@ class PredictionPanelVisualizer:
         self.num_inference_steps = None if num_inference_steps is None else int(num_inference_steps)
         self.eta = eta
         self.top_k = int(top_k)
+        self.pre_refine_top_k = int(pre_refine_top_k)
+        self.final_top_k = None if final_top_k is None else int(final_top_k)
         self.use_gradient_refine = bool(use_gradient_refine)
         self.outlier_method = str(outlier_method)
         self.outlier_nb_neighbors = int(outlier_nb_neighbors)
@@ -660,6 +675,8 @@ class PredictionPanelVisualizer:
         self.collision_workspace_margin = float(collision_workspace_margin)
         self.collision_batch_size = int(collision_batch_size)
         self.collision_post_refine_check = bool(collision_post_refine_check)
+        self.pre_collision_filter = {} if pre_collision_filter is None else dict(pre_collision_filter)
+        self.final_collision_filter = {} if final_collision_filter is None else dict(final_collision_filter)
         self.open_window = bool(open_window)
         self.scene_to_frames = list_scene_to_frames(self.dataset_root, self.camera)
         if not self.scene_to_frames:
@@ -855,6 +872,8 @@ class PredictionPanelVisualizer:
             num_inference_steps=self.num_inference_steps,
             eta=self.eta,
             top_k=self.top_k,
+            pre_refine_top_k=self.pre_refine_top_k,
+            final_top_k=self.final_top_k,
             use_gradient_refine=self.use_gradient_refine,
             outlier_method=self.outlier_method,
             outlier_nb_neighbors=self.outlier_nb_neighbors,
@@ -880,6 +899,8 @@ class PredictionPanelVisualizer:
             collision_workspace_margin=self.collision_workspace_margin,
             collision_batch_size=self.collision_batch_size,
             collision_post_refine_check=self.collision_post_refine_check,
+            pre_collision_filter=self.pre_collision_filter,
+            final_collision_filter=self.final_collision_filter,
         )
         self.current_data = data
         self._populate_object_selector(data.available_object_ids, data.selection.object_id)
@@ -889,7 +910,10 @@ class PredictionPanelVisualizer:
             f"{data.selection.scene_id}/{data.selection.frame_id}  object={data.selection.object_id}  "
             f"scene_pts={data.num_scene_points}  raw_crop={data.num_object_points_raw}  sampled={data.num_object_points_sampled}  "
             f"grasp_samples={data.prediction.sampled_grasps_local.shape[0]}  "
-            f"collision_free={data.prediction.num_collision_free}  final={data.prediction.grasps_local.shape[0]}  "
+            f"pre_collision={data.prediction.num_pre_collision_free}  "
+            f"pre_refine={data.prediction.pre_refine_grasps_local.shape[0]}  "
+            f"final_collision={data.prediction.num_final_collision_free}  "
+            f"final={data.prediction.grasps_local.shape[0]}  "
             f"source={data.prediction_source}  selection={data.selection_mode}  best_score={best_score}"
         )
 

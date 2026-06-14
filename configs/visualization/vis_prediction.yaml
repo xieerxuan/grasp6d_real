@@ -25,6 +25,8 @@ prediction:
   num_inference_steps: 50
   eta: 0.0
   top_k: 5
+  pre_refine_top_k: 30
+  final_top_k: 5
   selection_mode: evaluator
   oracle_fric_coef_thresh: 0.4
   oracle_distance_weight: 20.0
@@ -34,8 +36,8 @@ prediction:
   outlier_method: statistical
   outlier_nb_neighbors: 20
   outlier_std_ratio: 2.0
-  refiner_num_steps: 10
-  refiner_step_size: 0.005
+  refiner_num_steps: 3
+  refiner_step_size: 0.001
   refiner_translation_radius: 0.2
   refiner_width_range: [0.0, 0.08]
   nms:
@@ -53,6 +55,14 @@ prediction:
     workspace_margin: 0.08
     batch_size: 256
     post_refine_check: true
+    pre_filter:
+      enabled: true
+      finger_width: 0.002
+      depth_base: 0.01
+    final_filter:
+      enabled: true
+      finger_width: 0.004
+      depth_base: 0.02
 
 hydra:
   run:

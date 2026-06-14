@@ -90,6 +90,7 @@ def instantiate_evaluator_from_checkpoint(
         grasp_dim=int(_cfg_get(model_cfg, "grasp_dim", 10)),
         gripper_depth=float(_cfg_get(model_cfg, "gripper_depth", DEFAULT_GRIPPER_DEPTH)),
         gripper_height=float(_cfg_get(model_cfg, "gripper_height", DEFAULT_GRIPPER_HEIGHT)),
+        gripper_num_points=int(_cfg_get(model_cfg, "gripper_num_points", 11)),
     ).to(device)
     model.load_state_dict(checkpoint["model"])
     model.eval()
@@ -120,6 +121,9 @@ class ObjectInferenceResult:
     selection_mode: str
     num_sampled_grasps: int
     num_collision_free_grasps: int
+    num_pre_collision_free_grasps: int
+    num_pre_refine_candidate_grasps: int
+    num_final_collision_free_grasps: int
     prediction: CVAE6DGraspPolicyOutput
     sampling: PointCloudSamplingResult
 
@@ -134,6 +138,9 @@ class ObjectInferenceResult:
             "selection_mode": self.selection_mode,
             "num_sampled_grasps": self.num_sampled_grasps,
             "num_collision_free_grasps": self.num_collision_free_grasps,
+            "num_pre_collision_free_grasps": self.num_pre_collision_free_grasps,
+            "num_pre_refine_candidate_grasps": self.num_pre_refine_candidate_grasps,
+            "num_final_collision_free_grasps": self.num_final_collision_free_grasps,
             "sampling": {
                 "num_input_points": self.sampling.num_input_points,
                 "num_points_after_workspace": self.sampling.num_points_after_workspace,
@@ -240,7 +247,11 @@ class InferCVAEWorkspace(BaseWorkspace):
                         "workspace_margin": float(collision_cfg.get("workspace_margin", 0.08)),
                         "batch_size": int(collision_cfg.get("batch_size", 256)),
                         "post_refine_check": bool(collision_cfg.get("post_refine_check", True)),
+                        "pre_filter": dict(collision_cfg.get("pre_filter", {})),
+                        "final_filter": dict(collision_cfg.get("final_filter", {})),
                     },
+                    "pre_refine_top_k": int(inference_cfg.get("pre_refine_top_k", 30)),
+                    "final_top_k": int(inference_cfg.get("final_top_k", inference_cfg.get("top_k", 50))),
                 },
                 "refiner": {"enabled": use_refiner, "width_range": width_range},
                 "model": {
@@ -317,6 +328,9 @@ class InferCVAEWorkspace(BaseWorkspace):
             selection_mode=str(prediction.selection_mode),
             num_sampled_grasps=int(prediction.sampled_grasps_local.shape[0]),
             num_collision_free_grasps=int(prediction.num_collision_free),
+            num_pre_collision_free_grasps=int(prediction.num_pre_collision_free),
+            num_pre_refine_candidate_grasps=int(prediction.pre_refine_grasps_local.shape[0]),
+            num_final_collision_free_grasps=int(prediction.num_final_collision_free),
             prediction=prediction,
             sampling=sampling,
         )

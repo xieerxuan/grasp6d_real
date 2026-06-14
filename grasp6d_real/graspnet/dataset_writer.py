@@ -624,8 +624,16 @@ class ProcessedShardReader:
         *,
         keys: Iterable[str] | None = None,
     ) -> dict[str, Any]:
-        entry = record if isinstance(record, ProcessedSampleRecord) else ProcessedSampleRecord(**record)
-        shard_path = self.output_root / entry.shard_path
+        if isinstance(record, ProcessedSampleRecord):
+            shard_path_value = record.shard_path
+            sample_offset = record.sample_offset
+        elif isinstance(record, dict):
+            shard_path_value = record["shard_path"]
+            sample_offset = record["sample_offset"]
+        else:
+            shard_path_value = getattr(record, "shard_path")
+            sample_offset = getattr(record, "sample_offset")
+        shard_path = self.output_root / str(shard_path_value)
         requested_keys = set(keys) if keys is not None else None
         shard = self._cache.get(shard_path)
         if shard is None:
@@ -647,7 +655,7 @@ class ProcessedShardReader:
                             shard[key] = data[key]
             self._cache.move_to_end(shard_path)
 
-        offset = int(entry.sample_offset)
+        offset = int(sample_offset)
         sample: dict[str, Any] = {}
         output_keys = requested_keys if requested_keys is not None else shard.keys()
         for key in output_keys:

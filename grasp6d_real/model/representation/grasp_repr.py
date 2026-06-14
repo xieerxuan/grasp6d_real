@@ -17,6 +17,7 @@ DEFAULT_GRIPPER_HEIGHT = 0.02
 DEFAULT_GRIPPER_FINGER_WIDTH = 0.004
 DEFAULT_GRIPPER_DEPTH_BASE = 0.02
 DEFAULT_GRIPPER_TAIL_LENGTH = 0.04
+DEFAULT_GRIPPER_NUM_POINTS = 128
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,13 @@ def _validate_grasp_17d_shape(shape: tuple[int, ...]) -> None:
 def _validate_control_points_shape(shape: tuple[int, ...]) -> None:
     if len(shape) < 2 or shape[-1] != 3:
         raise ValueError(f"control points must have shape [..., K, 3], got {shape}")
+
+
+def _validate_gripper_num_points(num_points: int) -> int:
+    value = int(num_points)
+    if value < 11:
+        raise ValueError(f"num_points must be at least 11 for gripper point cloud sampling, got {num_points}")
+    return value
 
 
 def _broadcast_numpy_param(
@@ -141,6 +149,139 @@ def _canonical_control_points_torch(
         torch.stack([tip_x, half_width, -half_height], dim=-1),
     ]
     return torch.stack(points, dim=-2)
+
+
+def _canonical_gripper_points_np(
+    *,
+    width: np.ndarray,
+    depth: np.ndarray,
+    height: np.ndarray,
+    config: ParallelJawGripperConfig,
+    num_points: int = DEFAULT_GRIPPER_NUM_POINTS,
+) -> np.ndarray:
+    """Sample a dense, deterministic parallel-jaw gripper point cloud.
+
+    The points approximate the two fingers, palm, and tail with line samples.
+    This is intentionally denser than the 11 control points used by pose losses.
+    """
+
+    num_points = _validate_gripper_num_points(num_points)
+    dtype = np.float32
+    finger_width = np.asarray(config.finger_width, dtype=dtype)
+    depth_base = np.asarray(config.depth_base, dtype=dtype)
+    tail_length = np.asarray(config.tail_length, dtype=dtype)
+    width = np.asarray(width, dtype=dtype)
+    depth = np.asarray(depth, dtype=dtype)
+    height = np.asarray(height, dtype=dtype)
+
+    zeros = np.zeros_like(width, dtype=dtype)
+    half_width = width * 0.5
+    half_height = height * 0.5
+    half_finger_width = finger_width * 0.5
+    palm_back_x = -(depth_base + finger_width)
+    tail_back_x = -(tail_length + depth_base + finger_width)
+    finger_x = np.linspace(0.0, 1.0, num=max(num_points // 2, 2), dtype=dtype)
+    palm_x = np.linspace(0.0, 1.0, num=max(num_points // 4, 2), dtype=dtype)
+    tail_x = np.linspace(0.0, 1.0, num=max(num_points // 8, 2), dtype=dtype)
+
+    points: list[np.ndarray] = []
+
+    def _point(x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.ndarray:
+        return np.stack([x, y, z], axis=-1)
+
+    def _append_point(x: np.ndarray, y: np.ndarray, z: np.ndarray) -> None:
+        points.append(_point(x, y, z))
+
+    for side in (-1.0, 1.0):
+        center_y = side * half_width
+        inner_y = side * (half_width - half_finger_width)
+        outer_y = side * (half_width + half_finger_width)
+        for x_alpha in finger_x:
+            x = palm_back_x + (depth - palm_back_x) * np.asarray(x_alpha, dtype=dtype)
+            _append_point(x + zeros, inner_y, zeros)
+            _append_point(x + zeros, outer_y, zeros)
+            _append_point(x + zeros, center_y, half_height)
+            _append_point(x + zeros, center_y, -half_height)
+
+    for x_alpha in palm_x:
+        x = palm_back_x * (1.0 - np.asarray(x_alpha, dtype=dtype))
+        _append_point(x + zeros, -half_width, zeros)
+        _append_point(x + zeros, half_width, zeros)
+        _append_point(x + zeros, zeros, half_height)
+        _append_point(x + zeros, zeros, -half_height)
+
+    for x_alpha in tail_x:
+        x = tail_back_x + (palm_back_x - tail_back_x) * np.asarray(x_alpha, dtype=dtype)
+        _append_point(x + zeros, zeros, zeros)
+        _append_point(x + zeros, zeros, half_height)
+        _append_point(x + zeros, zeros, -half_height)
+
+    stacked = np.stack(points, axis=-2).astype(dtype, copy=False)
+    indices = np.linspace(0, stacked.shape[-2] - 1, num=num_points, dtype=np.float32)
+    indices = np.rint(indices).astype(np.int64)
+    return np.take(stacked, indices, axis=-2).astype(dtype, copy=False)
+
+
+def _canonical_gripper_points_torch(
+    *,
+    width: torch.Tensor,
+    depth: torch.Tensor,
+    height: torch.Tensor,
+    config: ParallelJawGripperConfig,
+    num_points: int = DEFAULT_GRIPPER_NUM_POINTS,
+) -> torch.Tensor:
+    """Torch equivalent of :func:`_canonical_gripper_points_np`."""
+
+    num_points = _validate_gripper_num_points(num_points)
+    dtype = width.dtype
+    device = width.device
+    finger_width = torch.as_tensor(float(config.finger_width), dtype=dtype, device=device)
+    depth_base = torch.as_tensor(float(config.depth_base), dtype=dtype, device=device)
+    tail_length = torch.as_tensor(float(config.tail_length), dtype=dtype, device=device)
+
+    zeros = torch.zeros_like(width)
+    half_width = width * 0.5
+    half_height = height * 0.5
+    half_finger_width = finger_width * 0.5
+    palm_back_x = -(depth_base + finger_width)
+    tail_back_x = -(tail_length + depth_base + finger_width)
+    finger_x = torch.linspace(0.0, 1.0, steps=max(num_points // 2, 2), dtype=dtype, device=device)
+    palm_x = torch.linspace(0.0, 1.0, steps=max(num_points // 4, 2), dtype=dtype, device=device)
+    tail_x = torch.linspace(0.0, 1.0, steps=max(num_points // 8, 2), dtype=dtype, device=device)
+
+    points: list[torch.Tensor] = []
+
+    def _append_point(x: torch.Tensor, y: torch.Tensor, z: torch.Tensor) -> None:
+        points.append(torch.stack([x, y, z], dim=-1))
+
+    for side in (-1.0, 1.0):
+        center_y = half_width * side
+        inner_y = half_width * side - half_finger_width * side
+        outer_y = half_width * side + half_finger_width * side
+        for x_alpha in finger_x:
+            x = palm_back_x + (depth - palm_back_x) * x_alpha
+            _append_point(x + zeros, inner_y, zeros)
+            _append_point(x + zeros, outer_y, zeros)
+            _append_point(x + zeros, center_y, half_height)
+            _append_point(x + zeros, center_y, -half_height)
+
+    for x_alpha in palm_x:
+        x = palm_back_x * (1.0 - x_alpha)
+        _append_point(x + zeros, -half_width, zeros)
+        _append_point(x + zeros, half_width, zeros)
+        _append_point(x + zeros, zeros, half_height)
+        _append_point(x + zeros, zeros, -half_height)
+
+    for x_alpha in tail_x:
+        x = tail_back_x + (palm_back_x - tail_back_x) * x_alpha
+        _append_point(x + zeros, zeros, zeros)
+        _append_point(x + zeros, zeros, half_height)
+        _append_point(x + zeros, zeros, -half_height)
+
+    stacked = torch.stack(points, dim=-2)
+    indices = torch.linspace(0, stacked.shape[-2] - 1, steps=num_points, dtype=torch.float32, device=device)
+    indices = torch.round(indices).to(dtype=torch.long)
+    return stacked.index_select(dim=-2, index=indices)
 
 
 def grasp_repr_to_rotation_translation_np(grasp_repr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -252,6 +393,87 @@ def grasp_repr_with_width_to_control_points(
     )
 
 
+def grasp_repr_to_gripper_points_np(
+    grasp_repr: np.ndarray,
+    *,
+    width: float | np.ndarray,
+    depth: float | np.ndarray,
+    height: float | np.ndarray = DEFAULT_GRIPPER_HEIGHT,
+    config: ParallelJawGripperConfig | None = None,
+    num_points: int = DEFAULT_GRIPPER_NUM_POINTS,
+) -> np.ndarray:
+    rotation, translation = grasp_repr_to_rotation_translation_np(grasp_repr)
+    return rotation_translation_to_gripper_points_np(
+        rotation=rotation,
+        translation=translation,
+        width=width,
+        depth=depth,
+        height=height,
+        config=config,
+        num_points=num_points,
+    )
+
+
+def grasp_repr_to_gripper_points(
+    grasp_repr: torch.Tensor,
+    *,
+    width: float | torch.Tensor,
+    depth: float | torch.Tensor,
+    height: float | torch.Tensor = DEFAULT_GRIPPER_HEIGHT,
+    config: ParallelJawGripperConfig | None = None,
+    num_points: int = DEFAULT_GRIPPER_NUM_POINTS,
+) -> torch.Tensor:
+    rotation, translation = grasp_repr_to_rotation_translation(grasp_repr)
+    return rotation_translation_to_gripper_points(
+        rotation=rotation,
+        translation=translation,
+        width=width,
+        depth=depth,
+        height=height,
+        config=config,
+        num_points=num_points,
+    )
+
+
+def grasp_repr_with_width_to_gripper_points_np(
+    grasp_repr: np.ndarray,
+    *,
+    depth: float | np.ndarray,
+    height: float | np.ndarray = DEFAULT_GRIPPER_HEIGHT,
+    config: ParallelJawGripperConfig | None = None,
+    num_points: int = DEFAULT_GRIPPER_NUM_POINTS,
+) -> np.ndarray:
+    grasp_array = np.asarray(grasp_repr, dtype=np.float32)
+    _validate_grasp_repr_with_width_shape(grasp_array.shape)
+    return grasp_repr_to_gripper_points_np(
+        grasp_array[..., :9],
+        width=grasp_array[..., 9],
+        depth=depth,
+        height=height,
+        config=config,
+        num_points=num_points,
+    )
+
+
+def grasp_repr_with_width_to_gripper_points(
+    grasp_repr: torch.Tensor,
+    *,
+    depth: float | torch.Tensor,
+    height: float | torch.Tensor = DEFAULT_GRIPPER_HEIGHT,
+    config: ParallelJawGripperConfig | None = None,
+    num_points: int = DEFAULT_GRIPPER_NUM_POINTS,
+) -> torch.Tensor:
+    _validate_grasp_repr_with_width_shape(tuple(grasp_repr.shape))
+    return grasp_repr_to_gripper_points(
+        grasp_repr[..., :9],
+        width=grasp_repr[..., 9],
+        depth=depth,
+        height=height,
+        config=config,
+        num_points=num_points,
+    )
+
+
 def grasp_17d_to_grasp_repr_np(grasp_17d: np.ndarray) -> np.ndarray:
     grasp_array = np.asarray(grasp_17d, dtype=np.float32)
     _validate_grasp_17d_shape(grasp_array.shape)
@@ -354,6 +576,75 @@ def rotation_translation_to_control_points(
         depth=depth_tensor,
         height=height_tensor,
         config=config_value,
+    )
+    rotated = torch.einsum("...ki,...ji->...kj", local_points, rotation)
+    return rotated + translation.unsqueeze(-2)
+
+
+def rotation_translation_to_gripper_points_np(
+    *,
+    rotation: np.ndarray,
+    translation: np.ndarray,
+    width: float | np.ndarray,
+    depth: float | np.ndarray,
+    height: float | np.ndarray = DEFAULT_GRIPPER_HEIGHT,
+    config: ParallelJawGripperConfig | None = None,
+    num_points: int = DEFAULT_GRIPPER_NUM_POINTS,
+) -> np.ndarray:
+    rotation_array = np.asarray(rotation, dtype=np.float32)
+    translation_array = np.asarray(translation, dtype=np.float32)
+    if rotation_array.shape[-2:] != (3, 3):
+        raise ValueError(f"rotation must have shape [..., 3, 3], got {rotation_array.shape}")
+    if translation_array.shape[-1] != 3:
+        raise ValueError(f"translation must have shape [..., 3], got {translation_array.shape}")
+    config_value = _as_gripper_config(config)
+    batch_shape = translation_array.shape[:-1]
+    local_points = _canonical_gripper_points_np(
+        width=_broadcast_numpy_param(width, target_shape=batch_shape, name="width"),
+        depth=_broadcast_numpy_param(depth, target_shape=batch_shape, name="depth"),
+        height=_broadcast_numpy_param(height, target_shape=batch_shape, name="height"),
+        config=config_value,
+        num_points=num_points,
+    )
+    rotated = np.einsum("...ki,...ji->...kj", local_points, rotation_array, optimize=True)
+    return (rotated + translation_array[..., None, :]).astype(np.float32, copy=False)
+
+
+def rotation_translation_to_gripper_points(
+    *,
+    rotation: torch.Tensor,
+    translation: torch.Tensor,
+    width: float | torch.Tensor,
+    depth: float | torch.Tensor,
+    height: float | torch.Tensor = DEFAULT_GRIPPER_HEIGHT,
+    config: ParallelJawGripperConfig | None = None,
+    num_points: int = DEFAULT_GRIPPER_NUM_POINTS,
+) -> torch.Tensor:
+    if rotation.shape[-2:] != (3, 3):
+        raise ValueError(f"rotation must have shape [..., 3, 3], got {tuple(rotation.shape)}")
+    if translation.shape[-1] != 3:
+        raise ValueError(f"translation must have shape [..., 3], got {tuple(translation.shape)}")
+    config_value = _as_gripper_config(config)
+    batch_shape = translation.shape[:-1]
+    width_tensor = torch.as_tensor(width, dtype=translation.dtype, device=translation.device)
+    depth_tensor = torch.as_tensor(depth, dtype=translation.dtype, device=translation.device)
+    height_tensor = torch.as_tensor(height, dtype=translation.dtype, device=translation.device)
+    try:
+        width_tensor = torch.broadcast_to(width_tensor, batch_shape)
+        depth_tensor = torch.broadcast_to(depth_tensor, batch_shape)
+        height_tensor = torch.broadcast_to(height_tensor, batch_shape)
+    except RuntimeError as exc:
+        raise ValueError(
+            "width, depth, and height must broadcast to the grasp batch shape "
+            f"{tuple(batch_shape)}; got {tuple(width_tensor.shape)}, "
+            f"{tuple(depth_tensor.shape)}, {tuple(height_tensor.shape)}"
+        ) from exc
+    local_points = _canonical_gripper_points_torch(
+        width=width_tensor,
+        depth=depth_tensor,
+        height=height_tensor,
+        config=config_value,
+        num_points=num_points,
     )
     rotated = torch.einsum("...ki,...ji->...kj", local_points, rotation)
     return rotated + translation.unsqueeze(-2)
@@ -563,6 +854,7 @@ __all__ = [
     "DEFAULT_GRIPPER_DEPTH_BASE",
     "DEFAULT_GRIPPER_FINGER_WIDTH",
     "DEFAULT_GRIPPER_HEIGHT",
+    "DEFAULT_GRIPPER_NUM_POINTS",
     "DEFAULT_GRIPPER_TAIL_LENGTH",
     "ParallelJawGripperConfig",
     "control_point_distance",
@@ -571,14 +863,20 @@ __all__ = [
     "grasp_17d_to_grasp_repr_np",
     "grasp_repr_to_control_points",
     "grasp_repr_to_control_points_np",
+    "grasp_repr_to_gripper_points",
+    "grasp_repr_to_gripper_points_np",
     "grasp_repr_with_width_to_control_points",
     "grasp_repr_with_width_to_control_points_np",
+    "grasp_repr_with_width_to_gripper_points",
+    "grasp_repr_with_width_to_gripper_points_np",
     "grasp_repr_to_grasp17d_np",
     "grasp_repr_to_rotation_translation",
     "grasp_repr_to_rotation_translation_np",
     "match_grasp_attributes_by_control_points",
     "rotation_translation_to_control_points",
     "rotation_translation_to_control_points_np",
+    "rotation_translation_to_gripper_points",
+    "rotation_translation_to_gripper_points_np",
     "rotation_translation_to_grasp_repr",
     "rotation_translation_to_grasp_repr_np",
 ]

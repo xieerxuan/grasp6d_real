@@ -228,12 +228,83 @@ python -m grasp6d_real.scripts.visualize \
 - [configs/visualization/vis_gt_grasp.yaml](/home/waterbear/User_XEX/Projects/grasp6d_real/configs/visualization/vis_gt_grasp.yaml:1)
 - [configs/visualization/vis_debug_panels.yaml](/home/waterbear/User_XEX/Projects/grasp6d_real/configs/visualization/vis_debug_panels.yaml:1)
 
-## 5. 单样本调试：点云清洗 / 固定点数采样 / 变换检查
+## 5. Sampler 原始采样抓取位姿
+
+如果要看指定物体给 sampler 使用的原始正样本抓取位姿，并且物体点云不使用预处理后的固定点数降采样结果，使用：
+
+```bash
+python -m grasp6d_real.scripts.visualize \
+  --config-name visualization/vis_raw_sampler_grasp \
+  scene_id=scene_0000 \
+  frame_id=0000 \
+  object_id=15
+```
+
+功能：
+
+- 直接从 `data/graspnet_raw` 的 RGB-D、label 重新生成该物体 crop
+- 物体点云使用 raw crop 的全部有效深度点，不走 `data/graspnet_pointcloud` 的 1024 点采样
+- 抓取位姿使用 sampler 训练同源的 GraspNet 17D local grasp 标签
+- 抓取示意 mesh 默认厚度为 `0.002`，可通过 `gripper_line_width` 调整
+- 导出 raw object cloud 的 `PLY`
+- 导出 JSON report，记录点云数量、抓取数量和是否降采样
+- 可选打开带 `Capture` 按钮的 Open3D 窗口，叠加 raw object cloud 和 sampler grasp
+
+常用覆盖项：
+
+```bash
+python -m grasp6d_real.scripts.visualize \
+  --config-name visualization/vis_raw_sampler_grasp \
+  scene_id=scene_0003 \
+  frame_id=0000 \
+  object_id=61 \
+  max_grasps_to_show=50 \
+  gripper_line_width=0.002 \
+  point_size=2.5 \
+  open_window=true
+```
+
+默认输出目录：
+
+```text
+outputs/vis_raw_sampler_grasp/
+```
+
+典型输出文件：
+
+- `scene_0000_0000_object_015_raw_object_cloud.ply`
+- `scene_0000_0000_object_015_raw_sampler_report.json`
+
+对应配置文件：
+[configs/visualization/vis_raw_sampler_grasp.yaml](/home/waterbear/User_XEX/Projects/grasp6d_real/configs/visualization/vis_raw_sampler_grasp.yaml:1)
+
+也可以直接使用独立脚本入口：
+
+```bash
+python -m grasp6d_real.scripts.visualize_raw_sampler_grasp \
+  --dataset-root data/graspnet_raw \
+  --camera realsense \
+  --scene-id scene_0000 \
+  --frame-id 0000 \
+  --object-id 15
+```
+
+无显示环境下只导出文件：
+
+```bash
+python -m grasp6d_real.scripts.visualize_raw_sampler_grasp \
+  --scene-id scene_0000 \
+  --frame-id 0000 \
+  --object-id 15 \
+  --no-window
+```
+
+## 6. 单样本调试：点云清洗 / 固定点数采样 / 变换检查
 
 单样本调试入口：
 [grasp6d_real/scripts/debug_single_sample.py](/home/waterbear/User_XEX/Projects/grasp6d_real/grasp6d_real/scripts/debug_single_sample.py:1)
 
-### 5.1 仅输出数值摘要
+### 6.1 仅输出数值摘要
 
 ```bash
 python -m grasp6d_real.scripts.debug_single_sample \
@@ -252,7 +323,7 @@ python -m grasp6d_real.scripts.debug_single_sample \
 - `sampled`
 - local/camera round-trip 误差
 
-### 5.2 输出 JSON 调试报告
+### 6.2 输出 JSON 调试报告
 
 ```bash
 python -m grasp6d_real.scripts.debug_single_sample \
@@ -413,7 +484,7 @@ python -m grasp6d_real.scripts.visualize \
   frame_id=0000 \
   object_id=15 \
   prediction.sampler_checkpoint=outputs/train_cvae_sampler_rs/checkpoints/best.pt \
-  prediction.evaluator_checkpoint=outputs/debug_overfit_cvae_evaluator_t27_clean/checkpoints/best.pt \
+  prediction.evaluator_checkpoint=outputs/train_cvae_evaluator_rs/checkpoints/best.pt \
   prediction.use_gradient_refine=true
 ```
 

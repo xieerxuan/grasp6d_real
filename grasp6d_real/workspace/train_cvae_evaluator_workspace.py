@@ -12,9 +12,9 @@ import torch
 from hydra.utils import instantiate
 from omegaconf import DictConfig, OmegaConf
 from torch.nn.utils import clip_grad_norm_
-from torch.utils.data import BatchSampler, DataLoader, Subset
+from torch.utils.data import BatchSampler, ConcatDataset, DataLoader, Subset
 
-from grasp6d_real.dataset import EvaluatorDataset, grasp_batch_collate
+from grasp6d_real.dataset import BalancedEvaluatorDataset, EvaluatorDataset, GeneratedEvaluatorDataset, grasp_batch_collate
 from grasp6d_real.model.evaluator import CVAEGraspEvaluator, EvaluatorLoss
 from grasp6d_real.workspace.base_workspace import BaseWorkspace
 
@@ -68,6 +68,97 @@ class ShardBatchSampler(BatchSampler):
         if self.drop_last:
             return sum(len(group) // self.batch_size for group in self._groups)
         return sum(math.ceil(len(group) / self.batch_size) for group in self._groups)
+
+    def set_epoch(self, epoch: int) -> None:
+        self.epoch = int(epoch)
+
+
+class BalancedEvaluatorBatchSampler(BatchSampler):
+    """Balanced batch sampler with shard-local reads inside each source dataset."""
+
+    def __init__(
+        self,
+        dataset: BalancedEvaluatorDataset,
+        *,
+        batch_size: int,
+        shuffle: bool,
+        seed: int,
+        drop_last: bool = False,
+    ) -> None:
+        self.dataset = dataset
+        self.batch_size = int(batch_size)
+        self.shuffle = bool(shuffle)
+        self.seed = int(seed)
+        self.drop_last = bool(drop_last)
+        self.epoch = 0
+
+    def __len__(self) -> int:
+        if self.drop_last:
+            return len(self.dataset) // self.batch_size
+        return math.ceil(len(self.dataset) / self.batch_size)
+
+    @staticmethod
+    def _groups_for_dataset(dataset) -> list[list[int]]:
+        records = getattr(dataset, "records", None)
+        if not records:
+            return [list(range(len(dataset)))]
+
+        groups_by_shard: dict[tuple[int, str], list[int]] = {}
+        for index, record in enumerate(records):
+            shard_id = int(getattr(record, "shard_id"))
+            shard_path = str(getattr(record, "shard_path"))
+            groups_by_shard.setdefault((shard_id, shard_path), []).append(index)
+        return [groups_by_shard[key] for key in sorted(groups_by_shard)]
+
+    def _ordered_source_indices(self, *, source: int, count: int, rng: np.random.Generator) -> list[int]:
+        if count <= 0:
+            return []
+
+        source_dataset = self.dataset.source_dataset(source)
+        groups = self._groups_for_dataset(source_dataset)
+        output: list[int] = []
+        while len(output) < count:
+            group_order = np.arange(len(groups))
+            if self.shuffle:
+                rng.shuffle(group_order)
+            for group_index in group_order:
+                indices = list(groups[int(group_index)])
+                if self.shuffle:
+                    rng.shuffle(indices)
+                output.extend(indices)
+                if len(output) >= count:
+                    break
+        return output[:count]
+
+    def __iter__(self):
+        rng = np.random.default_rng(self.seed + self.epoch)
+        virtual_indices = list(range(len(self.dataset)))
+        if self.drop_last:
+            virtual_indices = virtual_indices[: len(virtual_indices) // self.batch_size * self.batch_size]
+
+        sources_by_virtual = [self.dataset.source_for_virtual_index(index) for index in virtual_indices]
+        source_counts = {
+            source: sources_by_virtual.count(source)
+            for source in set(sources_by_virtual)
+        }
+        source_indices = {
+            source: self._ordered_source_indices(source=source, count=count, rng=rng)
+            for source, count in source_counts.items()
+        }
+        source_cursors = {source: 0 for source in source_indices}
+
+        for batch_start in range(0, len(virtual_indices), self.batch_size):
+            batch_sources = sources_by_virtual[batch_start : batch_start + self.batch_size]
+            if len(batch_sources) < self.batch_size and self.drop_last:
+                break
+
+            batch: list[int] = []
+            for source in batch_sources:
+                cursor = source_cursors[source]
+                sample_index = source_indices[source][cursor]
+                source_cursors[source] = cursor + 1
+                batch.append(self.dataset.encode_source_index(source=source, sample_index=sample_index))
+            yield batch
 
     def set_epoch(self, epoch: int) -> None:
         self.epoch = int(epoch)
@@ -234,32 +325,112 @@ class TrainCVAEEvaluatorWorkspace(BaseWorkspace):
         self.optimizer = self._build_optimizer()
         self.scheduler = self._build_scheduler()
 
-    def _build_dataloader(self, *, split: str, shuffle: bool) -> DataLoader:
+    def _evaluator_dataset(self, *, split: str, negative_ratio: float | None = None) -> EvaluatorDataset:
         train_cfg = self.cfg.train
-        dataset_split = split
-        if bool(train_cfg.get("overfit", False)) and split == "val":
-            dataset_split = str(train_cfg.get("overfit_split", "train"))
-        dataset = EvaluatorDataset(
+        return EvaluatorDataset(
             processed_root=self.cfg.dataset.get("processed_root", "data/graspnet_pointcloud"),
-            split=dataset_split,
+            split=split,
             camera=self.cfg.dataset.get("camera"),
             seed=int(self.cfg.workspace.get("seed", 0)),
             max_cached_shards=int(train_cfg.get("max_cached_shards", 2)),
-            negative_ratio=float(self.cfg.dataset.get("negative_ratio", 0.5)),
+            negative_ratio=float(self.cfg.dataset.get("negative_ratio", 0.5) if negative_ratio is None else negative_ratio),
             hard_negative_ratio=float(self.cfg.dataset.get("hard_negative_ratio", 0.5)),
             translation_noise_scale=float(self.cfg.dataset.get("translation_noise_scale", 0.015)),
             rotation_noise_scale=float(self.cfg.dataset.get("rotation_noise_scale", 0.35)),
             min_negative_translation=float(self.cfg.dataset.get("min_negative_translation", 0.01)),
             score_positive_threshold=float(self.cfg.dataset.get("score_positive_threshold", 0.0)),
         )
+
+    def _build_base_dataset(self, *, split: str):
+        train_cfg = self.cfg.train
+        dataset_split = split
+        if bool(train_cfg.get("overfit", False)) and split == "val":
+            dataset_split = str(train_cfg.get("overfit_split", "train"))
+        dataset = self._build_balanced_or_base_dataset(split=split, dataset_split=dataset_split)
         if bool(train_cfg.get("overfit", False)):
             limit = max(int(train_cfg.get("overfit_num_samples", 16)), 1)
             dataset = Subset(dataset, list(range(min(len(dataset), limit))))
+        return dataset
 
+    def _build_generated_dataset(self, *, split: str, dataset_split: str, label_filter: str = "all") -> GeneratedEvaluatorDataset:
+        generated_cfg = self.cfg.dataset.get("generated", {})
+        generated_root = generated_cfg.get("root")
+        if not generated_root:
+            raise ValueError("dataset.generated.enabled=true requires dataset.generated.root")
+        max_samples = generated_cfg.get("max_samples")
+        if split != "train":
+            max_samples = generated_cfg.get("val_max_samples", max_samples)
+        return GeneratedEvaluatorDataset(
+            generated_root=generated_root,
+            split=str(generated_cfg.get("split", dataset_split)),
+            camera=self.cfg.dataset.get("camera"),
+            label_filter=label_filter,
+            max_samples=None if max_samples is None else int(max_samples),
+            max_cached_shards=int(self.cfg.train.get("max_cached_shards", 2)),
+        )
+
+    def _build_balanced_or_base_dataset(self, *, split: str, dataset_split: str):
+        generated_cfg = self.cfg.dataset.get("generated", {})
+        base_dataset = self._evaluator_dataset(split=dataset_split)
+        if not bool(generated_cfg.get("enabled", False)):
+            return base_dataset
+        if split != "train" and not bool(generated_cfg.get("include_in_val", False)):
+            return base_dataset
+
+        balanced_cfg = generated_cfg.get("balanced", {})
+        use_balanced = bool(balanced_cfg.get("enabled", True)) and split == "train"
+        if not use_balanced:
+            generated_dataset = self._build_generated_dataset(split=split, dataset_split=dataset_split)
+            self.logger.warning(
+                "dataset.generated.enabled=true with balanced disabled; using length-proportional ConcatDataset"
+            )
+            return ConcatDataset([base_dataset, generated_dataset])
+
+        generated_dataset = self._build_generated_dataset(split=split, dataset_split=dataset_split, label_filter="negative")
+        positive_dataset = self._evaluator_dataset(split=dataset_split, negative_ratio=0.0)
+        synthetic_negative_dataset = self._evaluator_dataset(split=dataset_split, negative_ratio=1.0)
+        epoch_size = balanced_cfg.get("epoch_size")
+        generated_negative_fraction = float(balanced_cfg.get("generated_negative_fraction", 0.5))
+        synthetic_negative_fraction = float(
+            balanced_cfg.get("synthetic_negative_fraction", 1.0 - generated_negative_fraction)
+        )
+        if not math.isclose(generated_negative_fraction + synthetic_negative_fraction, 1.0, rel_tol=1.0e-6, abs_tol=1.0e-6):
+            raise ValueError(
+                "dataset.generated.balanced synthetic_negative_fraction and generated_negative_fraction "
+                f"must sum to 1.0, got {synthetic_negative_fraction} + {generated_negative_fraction}"
+            )
+        dataset = BalancedEvaluatorDataset(
+            positive_dataset=positive_dataset,
+            synthetic_negative_dataset=synthetic_negative_dataset,
+            generated_negative_dataset=generated_dataset,
+            epoch_size=None if epoch_size is None else int(epoch_size),
+            positive_fraction=float(balanced_cfg.get("positive_fraction", 0.5)),
+            generated_negative_fraction=generated_negative_fraction,
+            seed=int(self.cfg.workspace.get("seed", 0)),
+        )
+        self.logger.info(
+            "using balanced generated evaluator dataset split=%s epoch_size=%d positive_fraction=%.3f "
+            "generated_negative_fraction=%.3f generated_samples=%d",
+            split,
+            len(dataset),
+            dataset.positive_fraction,
+            dataset.generated_negative_fraction,
+            len(generated_dataset),
+        )
+        return dataset
+
+    def _build_dataloader(self, *, split: str, shuffle: bool) -> DataLoader:
+        train_cfg = self.cfg.train
+        dataset = self._build_base_dataset(split=split)
         use_shard_batch_sampler = (
             bool(train_cfg.get("shard_batch_sampler", True))
             and not bool(train_cfg.get("overfit", False))
             and isinstance(dataset, EvaluatorDataset)
+        )
+        use_balanced_batch_sampler = (
+            bool(train_cfg.get("shard_batch_sampler", True))
+            and not bool(train_cfg.get("overfit", False))
+            and isinstance(dataset, BalancedEvaluatorDataset)
         )
         num_workers = int(train_cfg.num_workers)
         dataloader_kwargs = {
@@ -281,10 +452,28 @@ class TrainCVAEEvaluatorWorkspace(BaseWorkspace):
                 **dataloader_kwargs,
             )
 
+        if use_balanced_batch_sampler:
+            batch_sampler = BalancedEvaluatorBatchSampler(
+                dataset,
+                batch_size=int(train_cfg.batch_size),
+                shuffle=shuffle,
+                seed=int(self.cfg.workspace.get("seed", 0)) + (0 if split == "train" else 100000),
+                drop_last=False,
+            )
+            return DataLoader(
+                dataset,
+                batch_sampler=batch_sampler,
+                **dataloader_kwargs,
+            )
+
         return DataLoader(
             dataset,
             batch_size=int(train_cfg.batch_size),
-            shuffle=bool(shuffle and not bool(train_cfg.get("overfit", False))),
+            shuffle=bool(
+                shuffle
+                and not bool(train_cfg.get("overfit", False))
+                and not isinstance(dataset, BalancedEvaluatorDataset)
+            ),
             drop_last=False,
             **dataloader_kwargs,
         )
@@ -298,6 +487,7 @@ class TrainCVAEEvaluatorWorkspace(BaseWorkspace):
             grasp_dim=int(self.cfg.model.get("grasp_dim", 10)),
             gripper_depth=float(self.cfg.model.get("gripper_depth", 0.02)),
             gripper_height=float(self.cfg.model.get("gripper_height", 0.02)),
+            gripper_num_points=int(self.cfg.model.get("gripper_num_points", 128)),
         )
 
     def _build_optimizer(self) -> torch.optim.Optimizer:
@@ -482,8 +672,11 @@ class TrainCVAEEvaluatorWorkspace(BaseWorkspace):
         self.model.train(mode=train)
         metrics: list[dict[str, float]] = []
         batch_sampler = getattr(loader, "batch_sampler", None)
-        if isinstance(batch_sampler, ShardBatchSampler):
+        if isinstance(batch_sampler, (ShardBatchSampler, BalancedEvaluatorBatchSampler)):
             batch_sampler.set_epoch(epoch)
+        loader_dataset = getattr(loader, "dataset", None)
+        if hasattr(loader_dataset, "set_epoch"):
+            loader_dataset.set_epoch(epoch)
 
         total_batches = len(loader)
         for batch_idx, raw_batch in enumerate(loader, start=1):

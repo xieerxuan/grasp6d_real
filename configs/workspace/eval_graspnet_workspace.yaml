@@ -13,8 +13,26 @@ workspace:
   seed: 42
   device: cpu
 
+dataset:
+  split: test
+
 evaluation:
   dump_dir: outputs/infer_cvae_rs
+  scene_ids: [25, 26, 27, 28, 29]
+  frame_ids: null
+  max_frames: null
+  run_scene_eval: true
+  export_diagnostics: true
+  top_k: 50
+  max_width: 0.1
+  diagnostics:
+    empty_thresh: 0
+    finger_width: 0.004
+    depth_base: 0.02
+    height: 0.02
+    workspace_margin: 0.08
+    batch_size: 256
+    allow_missing: false
 
 hydra:
   run:

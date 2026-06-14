@@ -23,6 +23,8 @@ inference:
   num_points: 1024
   num_grasp_samples: 64
   top_k: 5
+  pre_refine_top_k: 30
+  final_top_k: 5
   selection_mode: evaluator
   save_grasp_npy: true
   save_dump: true
@@ -51,6 +53,14 @@ inference:
     workspace_margin: 0.08
     batch_size: 256
     post_refine_check: true
+    pre_filter:
+      enabled: true
+      finger_width: 0.002
+      depth_base: 0.01
+    final_filter:
+      enabled: true
+      finger_width: 0.004
+      depth_base: 0.02
   refiner:
     num_steps: 10
     step_size: 0.005
