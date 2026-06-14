@@ -134,6 +134,16 @@ class PointNetEncoder(nn.Module):
     def output_dim(self) -> int:
         return self.global_feature_dim
 
+    def clone_with_input_dim(self, input_dim: int) -> "PointNetEncoder":
+        return PointNetEncoder(
+            input_dim=int(input_dim),
+            hidden_dims=self.hidden_dims,
+            global_feature_dim=self.global_feature_dim,
+            use_batch_norm=self.use_batch_norm,
+            enable_input_transform=bool(self.enable_input_transform and int(input_dim) == self.input_dim),
+            enable_feature_transform=self.enable_feature_transform,
+        )
+
     @staticmethod
     def _masked_global_max_channel_first(features: torch.Tensor, mask: torch.Tensor | None) -> torch.Tensor:
         if mask is None:

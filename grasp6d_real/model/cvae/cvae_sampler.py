@@ -84,6 +84,9 @@ class CVAESampler(nn.Module):
 
     @staticmethod
     def _clone_point_encoder(template: PointNetEncoder, *, input_dim: int) -> PointNetEncoder:
+        clone_fn = getattr(template, "clone_with_input_dim", None)
+        if callable(clone_fn):
+            return clone_fn(int(input_dim))
         return PointNetEncoder(
             input_dim=int(input_dim),
             hidden_dims=template.hidden_dims,

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import torch
 
-from grasp6d_real.model.encoder import PointNetEncoder
+from grasp6d_real.model.encoder import PointNet2Encoder, PointNetEncoder
 
 
 def test_pointnet_encoder_returns_expected_global_and_point_shapes() -> None:
@@ -67,3 +67,47 @@ def test_pointnet_encoder_transform_nets_initialize_close_to_identity() -> None:
     expected_feature = torch.eye(64, dtype=torch.float32).unsqueeze(0).expand(2, -1, -1)
     assert torch.allclose(input_transform, expected_input, atol=1.0e-5)
     assert torch.allclose(feature_transform, expected_feature, atol=1.0e-5)
+
+
+def test_pointnet2_encoder_returns_expected_global_feature_shape() -> None:
+    encoder = PointNet2Encoder(
+        npoints=(16, 4),
+        radii=(0.2, 0.4),
+        nsamples=(8, 8),
+        sa_channels=((16, 16, 32), (32, 32, 64), (64, 64, 128)),
+        fc_dims=(128, 64),
+        use_batch_norm=False,
+    )
+    points = torch.randn(3, 32, 3, dtype=torch.float32)
+
+    output = encoder.forward_features(points)
+
+    assert tuple(output.global_feature.shape) == (3, 64)
+    assert tuple(output.point_features.shape) == (3, 1, 128)
+    assert tuple(output.sampled_xyz.shape) == (3, 1, 3)
+    assert torch.isfinite(output.global_feature).all()
+    assert encoder.output_dim == 64
+
+
+def test_pointnet2_encoder_supports_extra_point_features_and_clone() -> None:
+    encoder = PointNet2Encoder(
+        input_dim=4,
+        npoints=(8, 4),
+        radii=(0.2, 0.4),
+        nsamples=(4, 4),
+        sa_channels=((8, 8, 16), (16, 16, 32), (32, 32, 64)),
+        fc_dims=(64,),
+        use_batch_norm=False,
+    )
+    points = torch.randn(2, 16, 4, dtype=torch.float32)
+    mask = torch.ones(2, 16, dtype=torch.bool)
+    mask[:, -3:] = False
+
+    feature = encoder(points, mask=mask)
+    cloned = encoder.clone_with_input_dim(12)
+
+    assert tuple(feature.shape) == (2, 64)
+    assert torch.isfinite(feature).all()
+    assert isinstance(cloned, PointNet2Encoder)
+    assert cloned.input_dim == 12
+    assert cloned.output_dim == encoder.output_dim

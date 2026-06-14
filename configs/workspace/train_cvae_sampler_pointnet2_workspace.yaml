@@ -1,0 +1,70 @@
+# @package _global_
+defaults:
+  - /dataset: graspnet_realsense_object
+  - /algorithm: cvae_6dof
+  - /model: cvae_sampler_pointnet2
+  - _self_
+
+name: train_cvae_sampler_pointnet2_rs
+
+workspace:
+  _target_: grasp6d_real.workspace.train_cvae_sampler_workspace.TrainCVAESamplerWorkspace
+  output_dir: outputs/${name}
+  seed: 42
+  device: cuda
+
+train:
+  batch_size: 128
+  num_workers: 8
+  persistent_workers: true
+  max_cached_shards: 4
+  shard_batch_sampler: true
+  max_epochs: 200
+  grad_clip_norm: 1.0
+  log_interval: 20
+  val_interval: 1
+  save_interval: 5
+  overfit: false
+  overfit_num_samples: 16
+
+logging:
+  progress_bar: true
+  wandb:
+    enabled: true
+    project: grasp6d-real
+    entity: null
+    name: ${name}
+    mode: online
+    id: null
+    resume: allow
+    console: off
+    tags: [pointnet2]
+
+optimizer:
+  name: adamw
+  lr: 1.0e-4
+  weight_decay: 1.0e-4
+
+scheduler:
+  name: cosine
+  warmup_steps: 1000
+
+loss:
+  kl_weight: 0.001
+  reconstruction_loss_type: l1
+  reconstruction_reduction: mean
+  smooth_l1_beta: 0.01
+
+checkpoint:
+  monitor: val/loss
+  mode: min
+  save_top_k: 3
+  resume_path: null
+  overwrite: false
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+  job:
+    chdir: false

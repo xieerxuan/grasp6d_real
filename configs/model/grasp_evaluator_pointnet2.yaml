@@ -1,0 +1,23 @@
+name: grasp_evaluator_pointnet2
+encoder:
+  _target_: grasp6d_real.model.encoder.pointnet2_encoder.PointNet2Encoder
+  input_dim: 4
+  npoints: [128, 32]
+  radii: [0.02, 0.04]
+  nsamples: [64, 128]
+  sa_channels:
+    - [64, 64, 128]
+    - [128, 128, 256]
+    - [256, 256, 512]
+  fc_dims: [1024, 1024]
+  use_batch_norm: true
+  hidden_dims: null
+  global_feature_dim: null
+  enable_input_transform: false
+  enable_feature_transform: false
+grasp_dim: 10
+hidden_dims: [256, 256, 128]
+dropout: 0.1
+gripper_depth: 0.02
+gripper_height: 0.02
+gripper_num_points: 128

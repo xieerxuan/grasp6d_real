@@ -11,7 +11,7 @@ from grasp6d_real.model.diffusion import (
     SinusoidalTimeEmbedding,
     make_beta_schedule,
 )
-from grasp6d_real.model.encoder import PointNetEncoder, PointNetEncoderOutput
+from grasp6d_real.model.encoder import PointNet2Encoder, PointNet2EncoderOutput, PointNetEncoder, PointNetEncoderOutput
 from grasp6d_real.model.evaluator import (
     CVAEGraspEvaluator,
     CVAEGraspEvaluatorOutput,
@@ -38,6 +38,8 @@ __all__ = [
     "GradientGraspRefiner",
     "GradientRefinerOutput",
     "GraspDenoiser",
+    "PointNet2Encoder",
+    "PointNet2EncoderOutput",
     "PointNetEncoder",
     "PointNetEncoderOutput",
     "SinusoidalTimeEmbedding",

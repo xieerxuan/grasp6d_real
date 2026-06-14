@@ -1,0 +1,19 @@
+name: pointnet2_encoder
+_target_: grasp6d_real.model.encoder.pointnet2_encoder.PointNet2Encoder
+npoints: [128, 32]
+radii: [0.02, 0.04]
+nsamples: [64, 128]
+sa_channels:
+  - [64, 64, 128]
+  - [128, 128, 256]
+  - [256, 256, 512]
+fc_dims: [1024, 1024]
+use_batch_norm: true
+
+# Compatibility aliases for small-model overrides in tests/debug configs.
+# When supplied to PointNet2Encoder, hidden_dims maps to compact SA channels
+# and global_feature_dim maps to the final FC output dim.
+hidden_dims: null
+global_feature_dim: null
+enable_input_transform: false
+enable_feature_transform: false
