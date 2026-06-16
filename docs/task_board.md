@@ -64,8 +64,8 @@
 | T32 | DONE | 实现 dump adapter | T31 | `dump_adapter.py` | 输出目录与 `scene_xxxx/camera/xxxx.npy` 规范一致 |
 | T33 | DONE | 实现本地评估封装 | T32 | `eval_adapter.py`、`eval_graspnet_workspace.py` | 可对 `scene_0025` 到 `scene_0029` 调用 `GraspNetEval` 完成本地评估，并输出 scene-level 汇总指标；需确认 dump 的 `width` 来自模型预测而非 GT 继承 |
 | T33A | DONE | 导出逐 grasp 碰撞与有效接触诊断 | T33 | `eval_adapter.py` 逐样本诊断输出、统计汇总 | 对每个测试样本中每个预测 grasp 保留 `score`、`collision`、`valid_contact`，并汇总 `collision grasp ratio`、`non-empty closing region ratio`、`collision-free and valid-contact ratio` |
-| T34 | TODO | 扩展评估工作区支持按 split 批量评估与统一落盘 | T31, T32, T33, T33A | `eval_graspnet_workspace.py`、评估配置与输出目录规范 | 可分别对 `train`、`test` split 运行评估，输出 `summary.json`、逐样本诊断文件和日志，且结果目录可稳定复用 |
-| T35 | TODO | 输出训练集三项评估指标 | T34 | train split 评估汇总产物 | 对训练集预测结果额外输出 `collision grasp ratio`、`non-empty closing region ratio`、`collision-free and valid-contact ratio`，并可追溯到 scene/frame 级明细 |
+| T34 | DONE | 扩展评估工作区支持按 split 批量评估与统一落盘 | T31, T32, T33, T33A | `eval_graspnet_workspace.py`、评估配置与输出目录规范 | 可分别对 `train`、`test` split 运行评估，输出顶层 `summary.json`、`splits/<split>/summary.json`、逐样本诊断文件和日志，且结果目录可稳定复用 |
+| T35 | DONE | 输出训练集三项评估指标 | T34 | train split 评估汇总产物 | 对训练集预测结果额外输出 `collision grasp ratio`、`non-empty closing region ratio`、`collision-free and valid-contact ratio`，并可通过 `splits/train/diagnostics/grasps.jsonl` 和 frame 汇总追溯到 scene/frame 级明细 |
 | T36 | TODO | 输出测试集三项评估指标 | T34 | test split 评估汇总产物 | 对测试集预测结果额外输出 `collision grasp ratio`、`non-empty closing region ratio`、`collision-free and valid-contact ratio`，并与 scene-level 汇总一起保存 |
 | T37 | TODO | 导出评估诊断明细与可消费格式 | T34 | `json/csv/jsonl` 诊断文件约定 | 每个预测 grasp 至少保留 `scene_id`、`frame_id`、`object_id`、`grasp_index`、`score`、`collision`、`valid_contact`，并支持后续可视化直接读取 |
 | T38 | DONE | 实现预测抓取四联可视化面板 | T29 | `vis_prediction` 工作区/UI | 同一界面同时展示：场景点云、物体点云+top-k 抓取、物体点云+最优预测抓取、场景点云+当前物体最优预测抓取；支持命令行切换 `sampler` 直出 / `gradient refine` 接口（当前默认先看 sampler 效果） |

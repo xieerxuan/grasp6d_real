@@ -17,8 +17,9 @@ open_window: true
 
 prediction:
   sampler_type: cvae
-  sampler_checkpoint: outputs/train_cvae_sampler_rs/checkpoints/best.pt
-  evaluator_checkpoint: outputs/train_cvae_evaluator_rs/checkpoints/best.pt
+  sampler_checkpoint: outputs/train_cvae_sampler_pointnet2_rs_width_0p003_0p08/checkpoints/best.pt
+  evaluator_checkpoint: outputs/train_cvae_evaluator_pointnet2_rs_width_0p003_0p08/checkpoints/best.pt
+  franka_urdf_path: assets/franka_hand_only/franka_hand.urdf
   num_points: 1024
   num_grasp_samples: 64
   sampling_method: ddim
@@ -39,7 +40,7 @@ prediction:
   refiner_num_steps: 3
   refiner_step_size: 0.001
   refiner_translation_radius: 0.2
-  refiner_width_range: [0.0, 0.08]
+  refiner_width_range: [0.003, 0.08]
   nms:
     enabled: true
     translation_thresh: 0.03

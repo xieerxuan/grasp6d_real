@@ -16,3 +16,6 @@ DEFAULT_CAMERA = "realsense"
 DEFAULT_DATASET_ROOT = "data/graspnet_raw"
 DEFAULT_INDEX_PATH = "data/index/graspnet_realsense_frames.jsonl"
 DEFAULT_PROCESSED_ROOT = "data/graspnet_pointcloud"
+DEFAULT_SAMPLER_PROCESSED_ROOT = "data/graspnet_pointcloud_width_0p003_0p08"
+REAL_GRIPPER_WIDTH_MIN = 0.003
+REAL_GRIPPER_WIDTH_MAX = 0.08

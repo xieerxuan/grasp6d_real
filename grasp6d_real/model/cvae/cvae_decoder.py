@@ -5,6 +5,7 @@ from collections.abc import Sequence
 import torch
 from torch import nn
 
+from grasp6d_real.graspnet.constants import REAL_GRIPPER_WIDTH_MAX, REAL_GRIPPER_WIDTH_MIN
 from grasp6d_real.model.encoder import PointNetEncoder
 
 
@@ -27,6 +28,8 @@ class CVAEDecoder(nn.Module):
         latent_dim: int,
         grasp_dim: int = 10,
         hidden_dims: Sequence[int] = (512, 256),
+        width_min: float = REAL_GRIPPER_WIDTH_MIN,
+        width_max: float = REAL_GRIPPER_WIDTH_MAX,
     ) -> None:
         super().__init__()
         if int(latent_dim) <= 0:
@@ -39,6 +42,12 @@ class CVAEDecoder(nn.Module):
         self.latent_dim = int(latent_dim)
         self.grasp_dim = int(grasp_dim)
         self.hidden_dims = _validate_hidden_dims(hidden_dims)
+        self.width_min = float(width_min)
+        self.width_max = float(width_max)
+        if self.grasp_dim < 10:
+            raise ValueError(f"bounded width output requires grasp_dim >= 10, got {self.grasp_dim}")
+        if self.width_min > self.width_max:
+            raise ValueError(f"width_min must be <= width_max, got {(self.width_min, self.width_max)}")
 
         dims = (self.feature_dim, *self.hidden_dims)
         layers: list[nn.Module] = []
@@ -81,6 +90,8 @@ class CVAEDecoder(nn.Module):
 
         hidden = self.backbone(point_feature)
         grasp = self.output_layer(hidden)
+        width = self.width_min + (self.width_max - self.width_min) * torch.sigmoid(grasp[..., 9:10])
+        grasp = torch.cat([grasp[..., :9], width, grasp[..., 10:]], dim=-1)
         if squeeze_batch:
             return grasp.squeeze(0)
         return grasp

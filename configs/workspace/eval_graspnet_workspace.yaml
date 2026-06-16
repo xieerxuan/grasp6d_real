@@ -2,10 +2,10 @@
 defaults:
   - /dataset: graspnet_realsense_scene
   - /algorithm: cvae_6dof
-  - /model: grasp_evaluator
+  - /model: grasp_evaluator_pointnet2
   - _self_
 
-name: eval_graspnet_rs
+name: eval_graspnet_pointnet2_rs_width_0p003_0p08
 
 workspace:
   _target_: grasp6d_real.workspace.eval_graspnet_workspace.EvalGraspNetWorkspace
@@ -17,10 +17,23 @@ dataset:
   split: test
 
 evaluation:
-  dump_dir: outputs/infer_cvae_rs
-  scene_ids: [25, 26, 27, 28, 29]
+  dump_dir: null
+  dump_dirs:
+    train: outputs/infer_cvae_sampler_direct_pointnet2_rs_width_0p003_0p08_train/dump
+    test: outputs/infer_cvae_sampler_direct_pointnet2_rs_width_0p003_0p08_test/dump
+  splits: [train, test]
+  scene_ids: null
+  scene_ids_by_split:
+    train: null
+    test: [25, 26, 27, 28, 29]
   frame_ids: null
+  frame_ids_by_split:
+    train: null
+    test: null
   max_frames: null
+  max_frames_by_split:
+    train: null
+    test: null
   run_scene_eval: true
   export_diagnostics: true
   top_k: 50

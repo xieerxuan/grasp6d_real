@@ -14,10 +14,11 @@ from hydra.utils import instantiate
 from grasp6d_real.common.config import config_root, resolve_path
 from grasp6d_real.common.pointcloud import PointCloudSamplingResult, clean_and_sample_points
 from grasp6d_real.dataset import GraspNetSceneDataset, SceneFrameSample
+from grasp6d_real.graspnet.constants import REAL_GRIPPER_WIDTH_MAX, REAL_GRIPPER_WIDTH_MIN
 from grasp6d_real.graspnet.depth_to_cloud import depth_to_cloud
 from grasp6d_real.graspnet.dump_adapter import save_graspnet_dump
 from grasp6d_real.graspnet.label_adapter import load_object_grasps_for_frame, localize_object_grasps
-from grasp6d_real.graspnet.object_crop import ObjectCrop, crop_objects_from_frame
+from grasp6d_real.graspnet.object_crop import ObjectCrop, crop_object_from_arrays
 from grasp6d_real.model.cvae import CVAESampler
 from grasp6d_real.model.evaluator import CVAEGraspEvaluator
 from grasp6d_real.model.refiner import GradientGraspRefiner
@@ -67,6 +68,8 @@ def instantiate_sampler_from_checkpoint(checkpoint_path: str | Path, *, device: 
         grasp_dim=int(_cfg_get(model_cfg, "grasp_dim")),
         posterior_hidden_dims=_cfg_get(model_cfg, "posterior_hidden_dims", [512, 256]),
         decoder_hidden_dims=_cfg_get(model_cfg, "decoder_hidden_dims", [512, 256]),
+        width_min=float(_cfg_get(model_cfg, "width_min", REAL_GRIPPER_WIDTH_MIN)),
+        width_max=float(_cfg_get(model_cfg, "width_max", REAL_GRIPPER_WIDTH_MAX)),
     ).to(device)
     model.load_state_dict(checkpoint["model"])
     model.eval()
@@ -209,10 +212,10 @@ class InferCVAEWorkspace(BaseWorkspace):
                 num_steps=int(refiner_cfg.get("num_steps", 10)),
                 step_size=float(refiner_cfg.get("step_size", 0.005)),
                 translation_radius=float(refiner_cfg.get("translation_radius", 0.2)),
-                width_range=list(refiner_cfg.get("width_range", [0.0, 0.08])),
+                width_range=list(refiner_cfg.get("width_range", [REAL_GRIPPER_WIDTH_MIN, REAL_GRIPPER_WIDTH_MAX])),
             )
 
-        width_range = list(inference_cfg.get("width_range", [0.0, 0.08]))
+        width_range = list(inference_cfg.get("width_range", [REAL_GRIPPER_WIDTH_MIN, REAL_GRIPPER_WIDTH_MAX]))
         nms_cfg = inference_cfg.get("nms", {})
         collision_cfg = inference_cfg.get("collision", {})
         gripper_depth = float(
@@ -343,12 +346,31 @@ class InferCVAEWorkspace(BaseWorkspace):
             depth_scale=sample.frame.factor_depth,
             organized=True,
         )
-        crops = crop_objects_from_frame(
-            sample.frame,
-            object_ids=object_ids,
-            points=scene_points,
-            valid_mask=valid_mask,
-        )
+        crops = []
+        skipped_object_ids = []
+        for object_id in object_ids:
+            try:
+                crops.append(
+                    crop_object_from_arrays(
+                        scene_id=sample.frame.scene_id,
+                        frame_id=sample.frame.frame_id,
+                        camera=sample.frame.camera,
+                        object_id=int(object_id),
+                        points=scene_points,
+                        label=sample.frame.label,
+                        rgb=sample.frame.rgb,
+                        valid_mask=valid_mask,
+                    )
+                )
+            except ValueError as exc:
+                skipped_object_ids.append(int(object_id))
+                self.logger.warning(
+                    "skipping object_id=%d for %s/%s: %s",
+                    int(object_id),
+                    sample.scene_id,
+                    sample.frame_id,
+                    exc,
+                )
 
         rng = np.random.default_rng(int(self.cfg.workspace.get("seed", 0)) + int(frame_index))
         collision_points_camera = np.asarray(scene_points[valid_mask], dtype=np.float32)
@@ -383,7 +405,9 @@ class InferCVAEWorkspace(BaseWorkspace):
             "frame_id": sample.frame_id,
             "camera": sample.camera,
             "object_ids": object_ids,
+            "skipped_object_ids": skipped_object_ids,
             "num_objects": len(object_ids),
+            "num_predicted_objects": len(crops),
             "num_scene_points": int(valid_mask.sum()),
             "num_grasps": int(len(merged)),
             "grasp_npy_path": str(frame_grasp_path) if bool(self.cfg.inference.get("save_grasp_npy", True)) else None,

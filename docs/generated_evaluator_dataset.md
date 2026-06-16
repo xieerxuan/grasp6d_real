@@ -5,7 +5,7 @@
 ```text
 trained sampler
   -> 对每个 object point cloud 生成 K 个候选抓取
-  -> collision / empty / nearest-GT oracle 打标签
+  -> collision 与 nearest-GT oracle 联合打标签
   -> 写入 data/graspnet_generated_evaluator/
   -> evaluator 训练时可选混合读取
 ```
@@ -19,7 +19,7 @@ trained sampler
 ```bash
 python -m grasp6d_real.scripts.generate_evaluator_hard_negatives \
   --processed-root data/graspnet_pointcloud \
-  --sampler-checkpoint outputs/train_cvae_sampler_rs/checkpoints/best.pt \
+  --sampler-checkpoint outputs/train_cvae_sampler_pointnet2_rs/checkpoints/best.pt \
   --output-root data/graspnet_generated_evaluator \
   --split train \
   --camera realsense \
@@ -66,11 +66,12 @@ python -m grasp6d_real.scripts.generate_evaluator_hard_negatives \
 
 如果 `nvidia-smi` 显示显存和 GPU 利用率仍然很空，可以把 `--object-batch-size` 提到 `32` 或 `64`。如果出现 CUDA OOM，就降回 `8` 或 `16`。
 
-默认只保留明确负样本：
+默认只保留明确负样本。负样本必须同时满足：
 
 - collision: 夹爪几何与点云碰撞
-- empty: closing region 中点数不满足 `--collision-empty-thresh`
 - far_from_gt: 距离所有 GT positive 足够远，或旋转/宽度误差过大
+
+也就是说，只碰撞但仍接近高分 GT 的候选会被忽略；只离 GT 很远但没有碰撞的候选也会被忽略。`empty` 仍会作为诊断字段写入 shard，但不再单独决定负样本。写入的负样本 reason 会是 `collision_far_from_gt`；如果同时满足 empty，reason 会是 `collision_empty_far_from_gt`。
 
 如果要把接近 GT 的 generated grasp 也写成正样本，增加：
 
@@ -88,11 +89,12 @@ positive:
   nearest GT score >= 0.7
 
 negative:
-  translation >= 0.03 m
-  or rotation >= 45 deg
-  or width >= 0.04 m
-  or collision
-  or empty
+  collision
+  and (
+    translation >= 0.03 m
+    or rotation >= 45 deg
+    or width >= 0.04 m
+  )
 ```
 
 中间模糊区会被忽略，不写入训练集。

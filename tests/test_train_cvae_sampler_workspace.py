@@ -19,6 +19,7 @@ def test_train_cvae_sampler_workspace_runs_and_writes_artifacts(tmp_path: Path) 
             overrides=[
                 f"workspace.output_dir={tmp_path.as_posix()}",
                 "workspace.device=cpu",
+                "dataset.processed_root=data/graspnet_pointcloud",
                 "train.batch_size=2",
                 "train.num_workers=0",
                 "train.max_epochs=1",
@@ -68,6 +69,7 @@ def test_train_cvae_sampler_workspace_applies_warmup_steps(tmp_path: Path) -> No
             overrides=[
                 f"workspace.output_dir={tmp_path.as_posix()}",
                 "workspace.device=cpu",
+                "dataset.processed_root=data/graspnet_pointcloud",
                 "train.batch_size=2",
                 "train.num_workers=0",
                 "train.max_epochs=1",
@@ -107,6 +109,7 @@ def test_train_cvae_sampler_workspace_overfit_uses_train_subset_for_validation(t
             overrides=[
                 f"workspace.output_dir={tmp_path.as_posix()}",
                 "workspace.device=cpu",
+                "dataset.processed_root=data/graspnet_pointcloud",
                 "train.batch_size=2",
                 "train.num_workers=0",
                 "train.max_epochs=1",
@@ -179,6 +182,7 @@ def test_train_cvae_sampler_workspace_logs_to_wandb_when_enabled(tmp_path: Path,
             overrides=[
                 f"workspace.output_dir={tmp_path.as_posix()}",
                 "workspace.device=cpu",
+                "dataset.processed_root=data/graspnet_pointcloud",
                 "train.batch_size=2",
                 "train.num_workers=0",
                 "train.max_epochs=1",
@@ -220,6 +224,7 @@ def test_train_cvae_sampler_workspace_auto_resumes_existing_output_dir(tmp_path:
     common_overrides = [
         f"workspace.output_dir={tmp_path.as_posix()}",
         "workspace.device=cpu",
+        "dataset.processed_root=data/graspnet_pointcloud",
         "train.batch_size=2",
         "train.num_workers=0",
         "train.log_interval=1",
@@ -262,6 +267,7 @@ def test_train_cvae_sampler_workspace_overwrite_restarts_existing_output_dir(tmp
     common_overrides = [
         f"workspace.output_dir={tmp_path.as_posix()}",
         "workspace.device=cpu",
+        "dataset.processed_root=data/graspnet_pointcloud",
         "train.batch_size=2",
         "train.num_workers=0",
         "train.max_epochs=1",

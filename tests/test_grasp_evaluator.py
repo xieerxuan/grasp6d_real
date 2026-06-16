@@ -5,6 +5,7 @@ import torch
 from grasp6d_real.model.encoder import PointNetEncoder
 from grasp6d_real.model.evaluator import CVAEGraspEvaluator, EvaluatorLoss
 from grasp6d_real.model.representation.grasp_repr import rotation_translation_to_grasp_repr_np
+from grasp6d_real.model.representation.grasp_repr import DEFAULT_GRIPPER_PALM_WIDTH
 
 
 def _make_encoder() -> PointNetEncoder:
@@ -56,7 +57,7 @@ def test_grasp_evaluator_forward_uses_pose_width_geometry() -> None:
     assert torch.allclose(output.combined_points[:, 128:, 3], torch.ones(3, 32))
     assert torch.allclose(
         output.gripper_points[0, :, 1].amax() - output.gripper_points[0, :, 1].amin(),
-        torch.tensor(0.044),
+        torch.tensor(DEFAULT_GRIPPER_PALM_WIDTH),
         atol=1.0e-5,
     )
 
@@ -75,8 +76,8 @@ def test_grasp_evaluator_supports_single_sample_inputs() -> None:
 
     assert output.logits.ndim == 0
     assert output.scores.ndim == 0
-    assert tuple(output.gripper_points.shape) == (128, 3)
-    assert tuple(output.combined_points.shape) == (192, 4)
+    assert tuple(output.gripper_points.shape) == (256, 3)
+    assert tuple(output.combined_points.shape) == (320, 4)
     assert tuple(output.object_feature.shape) == (64,)
 
 

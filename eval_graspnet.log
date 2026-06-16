@@ -1,3 +1,27 @@
 [2026-06-10 16:34:03,555][EvalGraspNetWorkspace][INFO] - workspace=EvalGraspNetWorkspace mode=eval output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/eval_graspnet_rs
 [2026-06-10 16:34:03,555][EvalGraspNetWorkspace][INFO] - eval workspace skeleton ready
 [2026-06-10 16:34:03,555][EvalGraspNetWorkspace][INFO] - completed mode=eval
+[2026-06-15 17:08:47,604][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-15 17:08:47,604][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-15 17:08:47,604][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-15 17:08:47,646][EvalGraspNetWorkspace][INFO] - workspace=EvalGraspNetWorkspace mode=eval output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/eval_graspnet_pointnet2_rs_width_0p003_0p08_smoke
+[2026-06-15 17:08:47,677][EvalGraspNetWorkspace][INFO] - split=train diagnostics grasps=0 collision_ratio=0.000000 valid_contact_ratio=0.000000 both_ratio=0.000000
+[2026-06-15 17:08:47,704][EvalGraspNetWorkspace][INFO] - split=test diagnostics grasps=0 collision_ratio=0.000000 valid_contact_ratio=0.000000 both_ratio=0.000000
+[2026-06-15 17:08:47,705][EvalGraspNetWorkspace][INFO] - completed mode=eval
+[2026-06-15 18:00:22,522][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-15 18:00:22,522][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-15 18:00:22,522][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-15 18:00:22,566][EvalGraspNetWorkspace][INFO] - workspace=EvalGraspNetWorkspace mode=eval output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/eval_graspnet_pointnet2_rs_width_0p003_0p08
+[2026-06-15 18:05:19,577][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-15 18:05:19,577][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-15 18:05:19,577][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-15 18:05:19,621][EvalGraspNetWorkspace][INFO] - workspace=EvalGraspNetWorkspace mode=eval output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/eval_graspnet_scene_eval_custom_smoke
+[2026-06-15 18:14:34,099][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-15 18:14:34,099][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-15 18:14:34,099][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-15 18:14:34,142][EvalGraspNetWorkspace][INFO] - workspace=EvalGraspNetWorkspace mode=eval output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/eval_graspnet_pointnet2_rs_width_0p003_0p08
+[2026-06-15 18:50:23,569][EvalGraspNetWorkspace][INFO] - split=train scene evaluation mean_ap=0.053952 scenes=['scene_0000', 'scene_0001', 'scene_0002', 'scene_0003', 'scene_0004', 'scene_0005', 'scene_0006', 'scene_0007', 'scene_0008', 'scene_0009', 'scene_0010', 'scene_0011', 'scene_0012', 'scene_0013', 'scene_0014', 'scene_0015', 'scene_0016', 'scene_0017', 'scene_0018', 'scene_0019']
+[2026-06-16 08:09:54,937][EvalGraspNetWorkspace][INFO] - split=train diagnostics grasps=3064128 collision_ratio=0.795567 valid_contact_ratio=0.942274 both_ratio=0.156134
+[2026-06-16 08:18:42,028][EvalGraspNetWorkspace][INFO] - split=test scene evaluation mean_ap=0.046848 scenes=['scene_0025', 'scene_0026', 'scene_0027', 'scene_0028', 'scene_0029']
+[2026-06-16 11:48:32,643][EvalGraspNetWorkspace][INFO] - split=test diagnostics grasps=780224 collision_ratio=0.833828 valid_contact_ratio=0.955427 both_ratio=0.130638
+[2026-06-16 11:48:32,699][EvalGraspNetWorkspace][INFO] - completed mode=eval

@@ -6,15 +6,23 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import torch
 from graspnetAPI import GraspGroup
 
+from grasp6d_real.common.pointcloud import clean_and_sample_points
 from grasp6d_real.common.config import resolve_path
 from grasp6d_real.graspnet.depth_to_cloud import depth_to_cloud
 from grasp6d_real.graspnet.io import load_rgbd_frame
 from grasp6d_real.graspnet.label_adapter import load_object_local_grasps_for_frame
 from grasp6d_real.graspnet.object_crop import crop_object_from_frame
+from grasp6d_real.model.representation import DEFAULT_GRIPPER_HEIGHT, grasp_repr_to_grasp17d_np
 from grasp6d_real.visualization.grasp_vis import score_to_rgb, select_top_grasps
 from grasp6d_real.visualization.open3d_vis import _import_open3d, make_open3d_point_cloud
+from grasp6d_real.visualization.prediction_panels import (
+    DEFAULT_GRIPPER_DEPTH,
+    _default_diffusion_sampling_cfg,
+    _instantiate_sampler_from_checkpoint,
+)
 
 
 def _import_open3d_gui():
@@ -290,6 +298,60 @@ def _build_report(
     }
 
 
+def _build_sampled_report(
+    *,
+    dataset_root: str | Path,
+    scene_id: str,
+    frame_id: str,
+    camera: str,
+    object_id: int,
+    object_points_local: np.ndarray,
+    center_cam: np.ndarray,
+    radius: float,
+    sampler_checkpoint: str | Path,
+    sampler_type: str,
+    num_points: int,
+    sampled_input_points: int,
+    outlier_method: str,
+    num_grasp_samples: int,
+    sampled_grasps_17d: np.ndarray,
+    sampling_method: str | None,
+    num_inference_steps: int | None,
+    eta: float | None,
+) -> dict[str, Any]:
+    grasp_array = np.asarray(sampled_grasps_17d, dtype=np.float32).reshape(-1, 17)
+    return {
+        "selection": {
+            "dataset_root": str(resolve_path(dataset_root)),
+            "scene_id": str(scene_id),
+            "frame_id": str(frame_id),
+            "camera": str(camera),
+            "object_id": int(object_id),
+        },
+        "object_cloud": {
+            "source": "raw_rgbd_label_crop",
+            "num_points": int(object_points_local.shape[0]),
+            "downsampled": False,
+            "center_cam": np.asarray(center_cam, dtype=np.float32).tolist(),
+            "radius": float(radius),
+        },
+        "sampler_grasps": {
+            "source": "sampler_checkpoint_random_samples",
+            "format": "graspnet_17d_local",
+            "sampler_checkpoint": str(resolve_path(sampler_checkpoint)),
+            "sampler_type": str(sampler_type),
+            "num_points": int(num_points),
+            "sampled_input_points": int(sampled_input_points),
+            "outlier_method": str(outlier_method),
+            "num_total": int(grasp_array.shape[0]),
+            "num_shown": int(grasp_array.shape[0]),
+            "sampling_method": None if sampling_method is None else str(sampling_method),
+            "num_inference_steps": None if num_inference_steps is None else int(num_inference_steps),
+            "eta": None if eta is None else float(eta),
+        },
+    }
+
+
 def save_and_show_raw_sampler_grasps(
     *,
     output_dir: str | Path,
@@ -354,6 +416,147 @@ def save_and_show_raw_sampler_grasps(
         "shown_grasp_count": int(np.asarray(shown_group.grasp_group_array).shape[0]),
         "window_opened": window_opened,
         "open_window_requested": open_window_requested,
+    }
+
+
+def inspect_sampler_sampled_grasps(
+    *,
+    dataset_root: str | Path,
+    output_dir: str | Path,
+    scene_id: str | int,
+    frame_id: str | int,
+    object_id: int,
+    sampler_checkpoint: str | Path,
+    sampler_type: str = "cvae",
+    device: str = "cpu",
+    camera: str = "realsense",
+    num_points: int = 1024,
+    num_grasp_samples: int = 20,
+    sampling_method: str | None = None,
+    num_inference_steps: int | None = None,
+    eta: float | None = None,
+    outlier_method: str = "statistical",
+    outlier_nb_neighbors: int = 20,
+    outlier_std_ratio: float = 2.0,
+    open_window: bool = True,
+    point_size: float = 2.0,
+    gripper_line_width: float = 0.002,
+) -> dict[str, Any]:
+    frame = load_rgbd_frame(dataset_root=dataset_root, scene_id=scene_id, frame_id=frame_id, camera=camera)
+    if int(object_id) not in frame.object_ids:
+        raise ValueError(
+            f"object_id {int(object_id)} not present in frame {frame.scene_id}/{frame.frame_id}; "
+            f"available={frame.object_ids}"
+        )
+
+    points_organized, valid_mask = depth_to_cloud(
+        depth=frame.depth,
+        camK=frame.camK,
+        depth_scale=frame.factor_depth,
+        organized=True,
+    )
+    object_crop = crop_object_from_frame(
+        frame,
+        object_id=int(object_id),
+        points=points_organized,
+        valid_mask=valid_mask,
+    )
+    sampling = clean_and_sample_points(
+        object_crop.points_local,
+        num_points=int(num_points),
+        colors=object_crop.colors,
+        outlier_method=str(outlier_method),
+        outlier_nb_neighbors=int(outlier_nb_neighbors),
+        outlier_std_ratio=float(outlier_std_ratio),
+        repeat_if_less=True,
+    )
+
+    torch_device = torch.device(str(device))
+    sampler_type_value = str(sampler_type).lower()
+    sampler = _instantiate_sampler_from_checkpoint(
+        sampler_checkpoint,
+        sampler_type=sampler_type_value,
+        device=torch_device,
+    )
+    sample_kwargs: dict[str, Any] = {}
+    resolved_sampling_method = sampling_method
+    resolved_num_inference_steps = num_inference_steps
+    resolved_eta = eta
+    if sampler_type_value == "diffusion":
+        diffusion_sampling_cfg = _default_diffusion_sampling_cfg(sampler_checkpoint, torch_device)
+        resolved_sampling_method = str(
+            sampling_method if sampling_method is not None else diffusion_sampling_cfg["sampling_method"]
+        )
+        resolved_num_inference_steps = (
+            num_inference_steps if num_inference_steps is not None else diffusion_sampling_cfg["num_inference_steps"]
+        )
+        resolved_eta = float(eta if eta is not None else diffusion_sampling_cfg["eta"])
+        sample_kwargs["method"] = resolved_sampling_method
+        sample_kwargs["eta"] = float(resolved_eta)
+        if resolved_num_inference_steps is not None:
+            sample_kwargs["num_inference_steps"] = int(resolved_num_inference_steps)
+
+    points_tensor = torch.from_numpy(np.asarray(sampling.points, dtype=np.float32)).to(
+        device=torch_device,
+        dtype=torch.float32,
+    )
+    with torch.no_grad():
+        sampled = sampler.sample(points_tensor, num_samples=int(num_grasp_samples), **sample_kwargs)
+    sampled_np = sampled.detach().cpu().numpy().astype(np.float32, copy=False)
+    if sampled_np.ndim == 3:
+        sampled_np = np.squeeze(sampled_np, axis=0)
+    if sampled_np.ndim != 2 or sampled_np.shape[1] != 10:
+        raise ValueError(f"sampler.sample must return shape [N, 10], got {sampled_np.shape}")
+
+    gripper_depth = float(getattr(getattr(sampler, "criterion", None), "gripper_depth", DEFAULT_GRIPPER_DEPTH))
+    gripper_height = float(getattr(getattr(sampler, "criterion", None), "gripper_height", DEFAULT_GRIPPER_HEIGHT))
+    sampled_grasps_17d = grasp_repr_to_grasp17d_np(
+        sampled_np[:, :9],
+        width=sampled_np[:, 9],
+        depth=gripper_depth,
+        height=gripper_height,
+        score=np.ones(sampled_np.shape[0], dtype=np.float32),
+        object_id=int(object_id),
+    )
+
+    report = _build_sampled_report(
+        dataset_root=dataset_root,
+        scene_id=frame.scene_id,
+        frame_id=frame.frame_id,
+        camera=frame.camera,
+        object_id=int(object_id),
+        object_points_local=np.asarray(object_crop.points_local, dtype=np.float32),
+        center_cam=np.asarray(object_crop.center_cam, dtype=np.float32),
+        radius=float(object_crop.radius),
+        sampler_checkpoint=sampler_checkpoint,
+        sampler_type=sampler_type_value,
+        num_points=int(num_points),
+        sampled_input_points=int(sampling.num_output_points),
+        outlier_method=str(outlier_method),
+        num_grasp_samples=int(num_grasp_samples),
+        sampled_grasps_17d=sampled_grasps_17d,
+        sampling_method=resolved_sampling_method,
+        num_inference_steps=resolved_num_inference_steps,
+        eta=resolved_eta,
+    )
+    report_path = save_raw_sampler_grasp_report(report, output_dir)
+    artifacts = save_and_show_raw_sampler_grasps(
+        output_dir=output_dir,
+        scene_id=frame.scene_id,
+        frame_id=frame.frame_id,
+        object_id=int(object_id),
+        points_local=np.asarray(object_crop.points_local, dtype=np.float32),
+        colors=None if object_crop.colors is None else np.asarray(object_crop.colors, dtype=np.uint8),
+        grasps_raw_17d=sampled_grasps_17d,
+        open_window=bool(open_window),
+        point_size=float(point_size),
+        max_grasps_to_show=None,
+        gripper_line_width=float(gripper_line_width),
+    )
+    return {
+        "report": report,
+        "report_path": str(report_path),
+        "artifacts": artifacts,
     }
 
 

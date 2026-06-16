@@ -56,6 +56,7 @@ class ProcessedObjectDatasetBase(Dataset):
 
         records = load_processed_index(root / "index.jsonl")
         self.records = self._filter_records(records)
+        self.records = self._filter_loaded_records(self.records)
         if max_samples is not None:
             self.records = self.records[: max(int(max_samples), 0)]
         if not self.records:
@@ -66,6 +67,9 @@ class ProcessedObjectDatasetBase(Dataset):
     def _filter_records(self, records: list[ProcessedSampleRecord]) -> list[ProcessedSampleRecord]:
         filtered = [record for record in records if record.camera == self.camera and self._keep_record(record)]
         return sorted(filtered, key=lambda record: record.sample_id)
+
+    def _filter_loaded_records(self, records: list[ProcessedSampleRecord]) -> list[ProcessedSampleRecord]:
+        return records
 
     def _keep_record(self, record: ProcessedSampleRecord) -> bool:
         split = self.split.lower()

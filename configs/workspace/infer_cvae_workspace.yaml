@@ -2,10 +2,10 @@
 defaults:
   - /dataset: graspnet_realsense_scene
   - /algorithm: cvae_6dof
-  - /model: cvae_sampler
+  - /model: cvae_sampler_pointnet2
   - _self_
 
-name: infer_cvae_rs
+name: infer_cvae_pointnet2_rs_width_0p003_0p08
 
 workspace:
   _target_: grasp6d_real.workspace.infer_cvae_workspace.InferCVAEWorkspace
@@ -14,8 +14,8 @@ workspace:
   device: cpu
 
 inference:
-  sampler_checkpoint: outputs/train_cvae_sampler_rs/checkpoints/best.pt
-  evaluator_checkpoint: outputs/train_cvae_evaluator_rs/checkpoints/best.pt
+  sampler_checkpoint: outputs/train_cvae_sampler_pointnet2_rs_width_0p003_0p08/checkpoints/best.pt
+  evaluator_checkpoint: outputs/train_cvae_evaluator_pointnet2_rs_width_0p003_0p08/checkpoints/best.pt
   scene_ids: null
   frame_ids: null
   object_ids: null
@@ -34,7 +34,7 @@ inference:
   oracle_distance_weight: 20.0
   oracle_score_weight: 1.0
   use_gradient_refine: false
-  width_range: [0.0, 0.08]
+  width_range: [0.003, 0.08]
   gripper_depth: 0.02
   gripper_height: 0.02
   outlier_method: statistical
@@ -65,7 +65,7 @@ inference:
     num_steps: 10
     step_size: 0.005
     translation_radius: 0.2
-    width_range: [0.0, 0.08]
+    width_range: [0.003, 0.08]
 
 hydra:
   run:

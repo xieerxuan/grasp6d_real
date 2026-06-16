@@ -10,11 +10,21 @@ camera: realsense
 scene_id: scene_0000
 frame_id: "0000"
 object_id: 15
-fric_coef_thresh: 0.4
 open_window: true
 point_size: 2.0
-max_grasps_to_show: 20
-gripper_line_width: 0.002
+gripper_line_width: 0.001
+
+sampler:
+  type: cvae
+  checkpoint: outputs/train_cvae_sampler_pointnet2_rs_width_0p003_0p08/checkpoints/best.pt
+  num_points: 1024
+  num_grasp_samples: 20
+  sampling_method: ddim
+  num_inference_steps: 50
+  eta: 0.0
+  outlier_method: statistical
+  outlier_nb_neighbors: 20
+  outlier_std_ratio: 2.0
 
 hydra:
   run:

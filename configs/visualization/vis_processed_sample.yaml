@@ -5,7 +5,7 @@ workspace:
   output_dir: outputs/${name}
   seed: 42
   device: cpu
-processed_root: data/graspnet_pointcloud
+processed_root: data/graspnet_pointcloud_width_0p003_0p08
 sample_id: null
 sample_index: 0
 scene_id: null

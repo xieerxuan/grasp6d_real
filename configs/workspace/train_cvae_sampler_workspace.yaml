@@ -7,6 +7,9 @@ defaults:
 
 name: train_cvae_sampler_rs
 
+dataset:
+  processed_root: data/graspnet_pointcloud_width_0p003_0p08
+
 workspace:
   _target_: grasp6d_real.workspace.train_cvae_sampler_workspace.TrainCVAESamplerWorkspace
   output_dir: outputs/${name}

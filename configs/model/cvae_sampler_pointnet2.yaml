@@ -20,5 +20,7 @@ encoder:
   enable_feature_transform: false
 latent_dim: 2
 grasp_dim: 10
+width_min: 0.003
+width_max: 0.08
 posterior_hidden_dims: [512, 256]
 decoder_hidden_dims: [512, 256]

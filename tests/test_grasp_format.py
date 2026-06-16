@@ -3,9 +3,10 @@ from __future__ import annotations
 import numpy as np
 import torch
 
-from grasp6d_real.model.representation.grasp_repr import (
+from grasp6d_real.model.representation import (
     DEFAULT_GRIPPER_HEIGHT,
     DEFAULT_GRIPPER_NUM_POINTS,
+    DEFAULT_GRIPPER_PALM_WIDTH,
     complete_grasp17d_attributes_by_control_points,
     control_point_distance,
     grasp_17d_to_control_points,
@@ -136,6 +137,40 @@ def test_batched_torch_control_points_broadcast_scalar_depth_and_height() -> Non
     )
 
 
+def test_batched_torch_gripper_points_broadcast_scalar_depth_and_height() -> None:
+    rotation = np.eye(3, dtype=np.float32)
+    pose_only = rotation_translation_to_grasp_repr_np(rotation, np.array([0.0, 0.0, 0.0], dtype=np.float32))
+    grasp = torch.from_numpy(
+        np.concatenate(
+            [
+                np.repeat(pose_only[None, :], 64, axis=0),
+                np.linspace(0.04, 0.08, num=64, dtype=np.float32)[:, None],
+            ],
+            axis=1,
+        )
+    )
+
+    gripper_points = grasp_repr_with_width_to_gripper_points(
+        grasp,
+        depth=0.03,
+        height=DEFAULT_GRIPPER_HEIGHT,
+        num_points=32,
+    )
+
+    assert tuple(gripper_points.shape) == (64, 32, 3)
+    assert torch.isfinite(gripper_points).all()
+    assert torch.allclose(
+        gripper_points[0, :, 1].amax() - gripper_points[0, :, 1].amin(),
+        torch.tensor(DEFAULT_GRIPPER_PALM_WIDTH),
+        atol=1.0e-6,
+    )
+    assert torch.allclose(
+        gripper_points[-1, :, 1].amax() - gripper_points[-1, :, 1].amin(),
+        torch.tensor(0.084),
+        atol=1.0e-6,
+    )
+
+
 def test_grasp_repr_with_width_gripper_points_are_dense_and_width_aware() -> None:
     rotation = np.eye(3, dtype=np.float32)
     translation = np.array([0.0, 0.0, 0.0], dtype=np.float32)
@@ -157,8 +192,15 @@ def test_grasp_repr_with_width_gripper_points_are_dense_and_width_aware() -> Non
     assert tuple(narrow_points.shape) == (DEFAULT_GRIPPER_NUM_POINTS, 3)
     assert tuple(wide_points.shape) == (DEFAULT_GRIPPER_NUM_POINTS, 3)
     assert narrow_points.shape[0] > 11
-    np.testing.assert_allclose(narrow_points[:, 1].max() - narrow_points[:, 1].min(), 0.044, atol=1.0e-6)
+    np.testing.assert_allclose(narrow_points[:, 1].max() - narrow_points[:, 1].min(), DEFAULT_GRIPPER_PALM_WIDTH, atol=1.0e-6)
     np.testing.assert_allclose(wide_points[:, 1].max() - wide_points[:, 1].min(), 0.084, atol=1.0e-6)
+    palm_like = (narrow_points[:, 0] <= -0.02 + 1.0e-6) & (narrow_points[:, 0] >= -0.024 - 1.0e-6)
+    palm_x = narrow_points[palm_like, 0]
+    assert palm_x.size > 0
+    assert float(palm_x.max()) <= -0.02 + 1.0e-6
+    np.testing.assert_allclose(narrow_points[palm_like, 1].max() - narrow_points[palm_like, 1].min(), DEFAULT_GRIPPER_PALM_WIDTH, atol=1.0e-6)
+    wide_palm_like = (wide_points[:, 0] <= -0.02 + 1.0e-6) & (wide_points[:, 0] >= -0.024 - 1.0e-6)
+    np.testing.assert_allclose(wide_points[wide_palm_like, 1].max() - wide_points[wide_palm_like, 1].min(), DEFAULT_GRIPPER_PALM_WIDTH, atol=1.0e-6)
 
     narrow_torch = torch.from_numpy(narrow)
     narrow_points_torch = grasp_repr_with_width_to_gripper_points(
@@ -170,7 +212,15 @@ def test_grasp_repr_with_width_gripper_points_are_dense_and_width_aware() -> Non
     assert tuple(narrow_points_torch.shape) == (32, 3)
     assert torch.allclose(
         narrow_points_torch[:, 1].amax() - narrow_points_torch[:, 1].amin(),
-        torch.tensor(0.044),
+        torch.tensor(DEFAULT_GRIPPER_PALM_WIDTH),
+        atol=1.0e-6,
+    )
+    palm_like_torch = (narrow_points_torch[:, 0] <= -0.02 + 1.0e-6) & (narrow_points_torch[:, 0] >= -0.024 - 1.0e-6)
+    assert int(palm_like_torch.sum().item()) > 0
+    assert float(narrow_points_torch[palm_like_torch, 0].amax().item()) <= -0.02 + 1.0e-6
+    assert torch.allclose(
+        narrow_points_torch[palm_like_torch, 1].amax() - narrow_points_torch[palm_like_torch, 1].amin(),
+        torch.tensor(DEFAULT_GRIPPER_PALM_WIDTH),
         atol=1.0e-6,
     )
 

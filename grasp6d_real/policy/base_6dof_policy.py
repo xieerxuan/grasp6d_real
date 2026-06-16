@@ -10,6 +10,7 @@ from graspnetAPI import GraspGroup
 from grasp6d_real.common.rotation import matrix_to_rotation_6d_np, project_rotation_6d, rotation_6d_to_matrix
 from grasp6d_real.common.se3 import as_transform_matrix, invert_transform, transform_points
 from grasp6d_real.graspnet.collision_adapter import CollisionFilterResult, filter_collision_free_grasps
+from grasp6d_real.graspnet.constants import REAL_GRIPPER_WIDTH_MAX, REAL_GRIPPER_WIDTH_MIN
 from grasp6d_real.model.evaluator import CVAEGraspEvaluator
 from grasp6d_real.model.refiner import GradientGraspRefiner
 from grasp6d_real.model.representation import (
@@ -21,7 +22,7 @@ from grasp6d_real.model.representation import (
 )
 
 DEFAULT_GRIPPER_DEPTH = 0.02
-DEFAULT_WIDTH_RANGE = (0.0, 0.08)
+DEFAULT_WIDTH_RANGE = (REAL_GRIPPER_WIDTH_MIN, REAL_GRIPPER_WIDTH_MAX)
 DEFAULT_NMS_TRANSLATION_THRESH = 0.03
 DEFAULT_NMS_ROTATION_THRESH_RAD = float(np.deg2rad(30.0))
 DEFAULT_ORACLE_DISTANCE_WEIGHT = 20.0

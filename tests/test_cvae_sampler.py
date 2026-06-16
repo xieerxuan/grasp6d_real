@@ -37,6 +37,8 @@ def test_cvae_decoder_returns_expected_shape() -> None:
 
     assert tuple(grasp.shape) == (4, 10)
     assert torch.isfinite(grasp).all()
+    assert torch.all(grasp[:, 9] >= 0.003)
+    assert torch.all(grasp[:, 9] <= 0.08)
 
 
 def test_cvae_sampler_forward_with_posterior_returns_grasp_mu_logvar() -> None:
@@ -58,6 +60,8 @@ def test_cvae_sampler_forward_with_posterior_returns_grasp_mu_logvar() -> None:
     assert tuple(output.latent.shape) == (3, 8)
     assert tuple(output.object_feature.shape) == (3, 64)
     assert torch.isfinite(output.grasp_pred).all()
+    assert torch.all(output.grasp_pred[:, 9] >= sampler.width_min)
+    assert torch.all(output.grasp_pred[:, 9] <= sampler.width_max)
     assert torch.isfinite(output.mu).all()
     assert torch.isfinite(output.logvar).all()
 
@@ -93,6 +97,8 @@ def test_cvae_sampler_sample_returns_requested_number_of_grasps() -> None:
 
     assert tuple(sampled.shape) == (2, 5, 10)
     assert torch.isfinite(sampled).all()
+    assert torch.all(sampled[..., 9] >= sampler.width_min)
+    assert torch.all(sampled[..., 9] <= sampler.width_max)
 
 
 def test_cvae_sampler_supports_single_sample_inputs() -> None:

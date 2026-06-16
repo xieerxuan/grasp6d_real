@@ -1,0 +1,31 @@
+# @package _global_
+name: vis_franka_gt_grasp
+workspace:
+  _target_: grasp6d_real.workspace.visualize_workspace.VisualizeWorkspace
+  output_dir: outputs/${name}
+  seed: 42
+  device: cpu
+dataset_root: data/graspnet_raw
+camera: realsense
+scene_id: scene_0000
+frame_id: "0000"
+object_id: 15
+fric_coef_thresh: 0.4
+width_min: 0.003
+width_max: 0.08
+grasp_index: 0
+sort_by_score: true
+franka_urdf_path: assets/franka_hand_only/franka_hand.urdf
+open_window: true
+save_screenshot: true
+save_matplotlib: true
+point_size: 2.0
+window_width: 1280
+window_height: 900
+
+hydra:
+  run:
+    dir: .
+  output_subdir: null
+  job:
+    chdir: false

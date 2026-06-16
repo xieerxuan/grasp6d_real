@@ -92,6 +92,8 @@ class GraspNetSceneDataset(Dataset[SceneFrameSample]):
         rows = load_jsonl(self.index_path)
         records: list[FrameRecord] = []
         for row in rows:
+            if max_frames is not None and len(records) >= int(max_frames):
+                break
             record = (
                 row
                 if isinstance(row, FrameRecord)
@@ -106,8 +108,6 @@ class GraspNetSceneDataset(Dataset[SceneFrameSample]):
             if frame_filter is not None and record.frame_id not in frame_filter:
                 continue
             records.append(record)
-            if max_frames is not None and len(records) >= int(max_frames):
-                break
 
         self.records = records
 

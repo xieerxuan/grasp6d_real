@@ -7,6 +7,7 @@ import numpy as np
 
 from grasp6d_real.graspnet.dump_adapter import save_graspnet_dump
 from grasp6d_real.graspnet.eval_adapter import (
+    _make_graspnet_evaluator,
     diagnose_frame_grasps,
     summarize_grasp_diagnostics,
     write_evaluation_summary,
@@ -122,3 +123,15 @@ def test_valid_contact_uses_non_empty_closing_region_when_empty_filter_is_disabl
     assert [row.inner_count for row in diagnostics] == [1, 0]
     assert [row.valid_contact for row in diagnostics] == [True, False]
     assert frame_summary.non_empty_closing_region_ratio == 0.5
+
+
+def test_scene_evaluator_uses_custom_scene_ids_for_local_subset() -> None:
+    evaluator = _make_graspnet_evaluator(
+        root=Path("data/graspnet_raw"),
+        camera="realsense",
+        scene_ids=["scene_0000", "scene_0019"],
+        split="train",
+    )
+
+    assert evaluator.split == "train"
+    assert evaluator.sceneIds == [0, 19]

@@ -5,7 +5,23 @@ defaults:
   - /model: grasp_evaluator_pointnet2
   - _self_
 
-name: train_cvae_evaluator_pointnet2_rs_regularized
+name: train_cvae_evaluator_pointnet2_rs_width_0p003_0p08
+
+dataset:
+  processed_root: data/graspnet_pointcloud_width_0p003_0p08
+  generated:
+    enabled: false
+    root: data/graspnet_generated_evaluator_pointnet2_width_0p003_0p08
+    split: train
+    max_samples: null
+    include_in_val: false
+    val_max_samples: null
+    balanced:
+      enabled: true
+      epoch_size: null
+      positive_fraction: 0.5
+      synthetic_negative_fraction: 0.4
+      generated_negative_fraction: 0.6
 
 workspace:
   _target_: grasp6d_real.workspace.train_cvae_evaluator_workspace.TrainCVAEEvaluatorWorkspace
@@ -19,7 +35,7 @@ train:
   persistent_workers: true
   max_cached_shards: 4
   shard_batch_sampler: true
-  max_epochs: 40
+  max_epochs: 25
   grad_clip_norm: 1.0
   log_interval: 20
   val_interval: 1
@@ -62,21 +78,6 @@ checkpoint:
   save_top_k: 3
   resume_path: null
   overwrite: false
-
-dataset:
-  generated:
-    enabled: false
-    root: data/graspnet_generated_evaluator
-    split: train
-    max_samples: null
-    include_in_val: false
-    val_max_samples: null
-    balanced:
-      enabled: true
-      epoch_size: null
-      positive_fraction: 0.5
-      synthetic_negative_fraction: 0.4
-      generated_negative_fraction: 0.6
 
 hydra:
   run:

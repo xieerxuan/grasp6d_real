@@ -6,6 +6,7 @@ import torch
 from torch import nn
 
 from grasp6d_real.common.rotation import project_rotation_6d
+from grasp6d_real.graspnet.constants import REAL_GRIPPER_WIDTH_MAX, REAL_GRIPPER_WIDTH_MIN
 from grasp6d_real.model.evaluator import CVAEGraspEvaluator
 
 
@@ -37,7 +38,7 @@ class GradientGraspRefiner(nn.Module):
         num_steps: int = 10,
         step_size: float = 0.005,
         translation_radius: float = 0.2,
-        width_range: tuple[float, float] | list[float] = (0.0, 0.08),
+        width_range: tuple[float, float] | list[float] = (REAL_GRIPPER_WIDTH_MIN, REAL_GRIPPER_WIDTH_MAX),
     ) -> None:
         super().__init__()
         if int(num_steps) <= 0:

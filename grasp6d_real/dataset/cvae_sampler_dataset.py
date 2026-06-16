@@ -7,6 +7,7 @@ from typing import Any
 import torch
 
 from grasp6d_real.dataset._processed_dataset import ProcessedObjectDatasetBase
+from grasp6d_real.graspnet.constants import REAL_GRIPPER_WIDTH_MAX, REAL_GRIPPER_WIDTH_MIN
 
 
 class CVAESamplerDataset(ProcessedObjectDatasetBase):
@@ -26,8 +27,14 @@ class CVAESamplerDataset(ProcessedObjectDatasetBase):
         max_samples: int | None = None,
         max_cached_shards: int | None = 2,
         return_all_grasps: bool = False,
+        width_min: float = REAL_GRIPPER_WIDTH_MIN,
+        width_max: float = REAL_GRIPPER_WIDTH_MAX,
         transform: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     ) -> None:
+        self.width_min = float(width_min)
+        self.width_max = float(width_max)
+        if self.width_min > self.width_max:
+            raise ValueError(f"width_min must be <= width_max, got {(self.width_min, self.width_max)}")
         super().__init__(
             processed_root=processed_root,
             split=split,
@@ -38,6 +45,40 @@ class CVAESamplerDataset(ProcessedObjectDatasetBase):
         )
         self.return_all_grasps = bool(return_all_grasps)
         self.transform = transform
+
+    def _keep_loaded_sample(
+        self,
+        record,
+        sample: dict[str, Any],
+    ) -> bool:
+        widths = torch.as_tensor(sample["grasp_widths"], dtype=torch.float32)
+        return bool(torch.any((widths >= self.width_min) & (widths <= self.width_max)).item())
+
+    def _filter_loaded_records(self, records):
+        return [
+            record
+            for record in records
+            if self._keep_loaded_sample(record, self.reader.load_sample(record, keys=self.OBJECT_SAMPLE_KEYS))
+        ]
+
+    def _load_object_sample(self, index: int):
+        record, sample, points, grasps, scores, widths, depths, heights = super()._load_object_sample(index)
+        keep_mask = (widths >= self.width_min) & (widths <= self.width_max)
+        if not bool(keep_mask.any()):
+            raise ValueError(
+                f"no executable grasps remain for {record.sample_id} after width filtering "
+                f"[{self.width_min}, {self.width_max}]"
+            )
+        return (
+            record,
+            sample,
+            points,
+            grasps[keep_mask],
+            scores[keep_mask],
+            widths[keep_mask],
+            depths[keep_mask],
+            heights[keep_mask],
+        )
 
     def __len__(self) -> int:
         return len(self.records)

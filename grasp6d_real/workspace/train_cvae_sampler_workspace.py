@@ -12,9 +12,14 @@ import torch
 from hydra.utils import instantiate
 from omegaconf import DictConfig, OmegaConf
 from torch.nn.utils import clip_grad_norm_
-from torch.utils.data import BatchSampler, DataLoader, Sampler, Subset
+from torch.utils.data import BatchSampler, DataLoader, Subset
 
 from grasp6d_real.dataset import CVAESamplerDataset, grasp_batch_collate
+from grasp6d_real.graspnet.constants import (
+    DEFAULT_SAMPLER_PROCESSED_ROOT,
+    REAL_GRIPPER_WIDTH_MAX,
+    REAL_GRIPPER_WIDTH_MIN,
+)
 from grasp6d_real.model.cvae import CVAELoss, CVAESampler
 from grasp6d_real.model.representation.grasp_repr import control_point_distance
 from grasp6d_real.workspace.base_workspace import BaseWorkspace
@@ -243,11 +248,13 @@ class TrainCVAESamplerWorkspace(BaseWorkspace):
         if bool(train_cfg.get("overfit", False)) and split == "val":
             dataset_split = str(train_cfg.get("overfit_split", "train"))
         dataset = CVAESamplerDataset(
-            processed_root="data/graspnet_pointcloud",
+            processed_root=self.cfg.dataset.get("processed_root", DEFAULT_SAMPLER_PROCESSED_ROOT),
             split=dataset_split,
             camera=self.cfg.dataset.get("camera"),
             seed=int(self.cfg.workspace.get("seed", 0)),
             max_cached_shards=int(train_cfg.get("max_cached_shards", 2)),
+            width_min=float(self.cfg.model.get("width_min", REAL_GRIPPER_WIDTH_MIN)),
+            width_max=float(self.cfg.model.get("width_max", REAL_GRIPPER_WIDTH_MAX)),
         )
         if bool(train_cfg.get("overfit", False)):
             limit = max(int(train_cfg.get("overfit_num_samples", 16)), 1)
@@ -294,6 +301,8 @@ class TrainCVAESamplerWorkspace(BaseWorkspace):
             grasp_dim=int(self.cfg.model.grasp_dim),
             posterior_hidden_dims=self.cfg.model.get("posterior_hidden_dims", [512, 256]),
             decoder_hidden_dims=self.cfg.model.get("decoder_hidden_dims", [512, 256]),
+            width_min=float(self.cfg.model.get("width_min", REAL_GRIPPER_WIDTH_MIN)),
+            width_max=float(self.cfg.model.get("width_max", REAL_GRIPPER_WIDTH_MAX)),
         )
 
     def _build_optimizer(self) -> torch.optim.Optimizer:

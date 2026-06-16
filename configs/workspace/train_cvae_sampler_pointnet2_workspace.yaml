@@ -5,7 +5,10 @@ defaults:
   - /model: cvae_sampler_pointnet2
   - _self_
 
-name: train_cvae_sampler_pointnet2_rs
+name: train_cvae_sampler_pointnet2_rs_width_0p003_0p08
+
+dataset:
+  processed_root: data/graspnet_pointcloud_width_0p003_0p08
 
 workspace:
   _target_: grasp6d_real.workspace.train_cvae_sampler_workspace.TrainCVAESamplerWorkspace

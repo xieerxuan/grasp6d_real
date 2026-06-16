@@ -11,13 +11,38 @@ cd /home/waterbear/User_XEX/Projects/grasp6d_real
 conda activate graspnet
 ```
 
-默认训练数据来自预处理后的 object-level 数据：
+默认训练数据来自预处理后的 object-level 数据。Sampler / evaluator 训练默认使用真实夹爪 width-clean 版本：
 
 ```text
-data/graspnet_pointcloud/
+data/graspnet_pointcloud_width_0p003_0p08/
 ```
 
-如果该目录不存在，需要先完成预处理；数据格式见：
+该目录由 `data/graspnet_pointcloud/` 过滤得到，只保留 `0.003 <= width <= 0.08` 的正样本 grasp，不会修改原始 processed 数据。若该目录不存在，先生成：
+
+```bash
+python -m grasp6d_real.scripts.filter_sampler_width_dataset \
+  --input-root data/graspnet_pointcloud \
+  --output-root data/graspnet_pointcloud_width_0p003_0p08 \
+  --width-min 0.003 \
+  --width-max 0.08 \
+  --num-workers 8 \
+  --overwrite
+```
+
+如果磁盘空间充足并优先考虑生成速度，可关闭 npz 压缩：
+
+```bash
+python -m grasp6d_real.scripts.filter_sampler_width_dataset \
+  --input-root data/graspnet_pointcloud \
+  --output-root data/graspnet_pointcloud_width_0p003_0p08 \
+  --width-min 0.003 \
+  --width-max 0.08 \
+  --num-workers 8 \
+  --no-compress \
+  --overwrite
+```
+
+如果 `data/graspnet_pointcloud/` 不存在，需要先完成预处理；数据格式见：
 
 - [processed_dataset_format.md](/home/waterbear/User_XEX/Projects/grasp6d_real/docs/processed_dataset_format.md:1)
 - [graspnet_pointcloud_dataset_guide.md](/home/waterbear/User_XEX/Projects/grasp6d_real/docs/graspnet_pointcloud_dataset_guide.md:1)
@@ -77,6 +102,18 @@ python -m grasp6d_real.scripts.train \
 outputs/train_cvae_sampler_rs/
 ```
 
+默认 sampler 数据目录：
+
+```text
+data/graspnet_pointcloud_width_0p003_0p08/
+```
+
+默认 sampler width 处理：
+
+- 训练正样本只从 `0.003 <= GT width <= 0.08` 的 grasp 中采样。
+- `model.width_min=0.003`，`model.width_max=0.08`。
+- Decoder 最后一维 raw width 经过 sigmoid 映射到 `[0.003, 0.08]`，训练和推理使用同一输出参数化。
+
 默认会写出：
 
 - `resolved_config.yaml`：本次运行解析后的完整配置。
@@ -97,6 +134,19 @@ Sampler 训练当前计算的主要指标：
 - `train/lr`：当前学习率。
 
 ### 2.2 常用训练命令
+
+使用 width-clean 数据集从头训练当前真实夹爪 sampler：
+
+```bash
+python -m grasp6d_real.scripts.train \
+  --config-name workspace/train_cvae_sampler_workspace \
+  dataset.processed_root=data/graspnet_pointcloud_width_0p003_0p08 \
+  model.width_min=0.003 \
+  model.width_max=0.08 \
+  workspace.device=cuda \
+  workspace.output_dir=outputs/train_cvae_sampler_rs_width_0p003_0p08 \
+  checkpoint.overwrite=true
+```
 
 关闭 wandb、关闭进度条，并指定输出目录：
 
@@ -189,8 +239,16 @@ python -m grasp6d_real.scripts.train \
 默认输出目录：
 
 ```text
-outputs/train_cvae_evaluator_rs/
+outputs/train_cvae_evaluator_rs_regularized/
 ```
+
+默认 evaluator 数据目录：
+
+```text
+data/graspnet_pointcloud_width_0p003_0p08/
+```
+
+这会让 evaluator 的 GT positive 与 sampler 保持同一真实夹爪可执行 width 范围。Evaluator 仍会按 `dataset.negative_ratio` 和 `dataset.hard_negative_ratio` 构造 synthetic negatives。
 
 默认会写出：
 
@@ -211,6 +269,17 @@ Evaluator 训练当前计算的主要指标：
 - `train/lr`：当前学习率。
 
 ### 3.2 常用训练命令
+
+使用 width-clean 数据集从头训练当前真实夹爪 evaluator：
+
+```bash
+python -m grasp6d_real.scripts.train \
+  --config-name workspace/train_cvae_evaluator_workspace \
+  dataset.processed_root=data/graspnet_pointcloud_width_0p003_0p08 \
+  workspace.device=cuda \
+  workspace.output_dir=outputs/train_cvae_evaluator_rs_width_0p003_0p08 \
+  checkpoint.overwrite=true
+```
 
 GPU 训练并指定输出目录：
 
@@ -239,10 +308,10 @@ python -m grasp6d_real.scripts.train \
 ```bash
 python -m grasp6d_real.scripts.train \
   --config-name workspace/train_cvae_evaluator_workspace \
-  checkpoint.resume_path=outputs/train_cvae_evaluator_rs/checkpoints/latest.pt
+  checkpoint.resume_path=outputs/train_cvae_evaluator_rs_regularized/checkpoints/latest.pt
 ```
 
-Evaluator workspace 当前只支持显式 `checkpoint.resume_path` 恢复；不像 sampler 那样自动扫描 `workspace.output_dir/checkpoints/latest.pt`。
+Evaluator workspace 也支持自动恢复：如果 `workspace.output_dir/checkpoints/latest.pt` 已存在，且没有设置 `checkpoint.overwrite=true`，会自动从该 checkpoint 恢复。
 
 ### 3.3 Evaluator overfit 验证命令
 
@@ -312,11 +381,11 @@ python -m grasp6d_real.scripts.infer \
 python -m grasp6d_real.scripts.infer \
   --config-name workspace/infer_cvae_workspace \
   workspace.device=cuda \
-  workspace.output_dir=outputs/infer_cvae_rs \
-  inference.sampler_checkpoint=outputs/train_cvae_sampler_rs/checkpoints/best.pt \
-  inference.evaluator_checkpoint=outputs/train_cvae_evaluator_rs/checkpoints/best.pt \
+  workspace.output_dir=outputs/infer_cvae_rs_width_0p003_0p08 \
+  inference.sampler_checkpoint=outputs/train_cvae_sampler_rs_width_0p003_0p08/checkpoints/best.pt \
+  inference.evaluator_checkpoint=outputs/train_cvae_evaluator_rs_width_0p003_0p08/checkpoints/best.pt \
   inference.top_k=50 \
-  inference.dump_dir=outputs/cvae_rs_dump
+  inference.dump_dir=outputs/cvae_rs_width_0p003_0p08_dump
 ```
 
 推理输出结构：
@@ -346,7 +415,31 @@ python -m grasp6d_real.scripts.eval_graspnet \
 配置文件：
 [configs/workspace/eval_graspnet_workspace.yaml](/home/waterbear/User_XEX/Projects/grasp6d_real/configs/workspace/eval_graspnet_workspace.yaml:1)
 
-`EvalGraspNetWorkspace` 会读取 `evaluation.dump_dir` 下的 `scene_xxxx/realsense/xxxx.npy` 预测结果。默认对 `scene_0025` 到 `scene_0029` 调用 `GraspNetEval.eval_scene`，保存 scene-level accuracy 与 `scene_summary.json`；同时基于 scene RGB-D 点云导出逐 grasp 的碰撞和 closing-region 诊断，保存 `diagnostics/grasps.jsonl`、`diagnostics/summary.json` 和顶层 `summary.json`。
+`EvalGraspNetWorkspace` 会读取 GraspNet dump 目录下的 `scene_xxxx/realsense/xxxx.npy` 预测结果。默认使用 `train_cvae_sampler_pointnet2_rs_width_0p003_0p08` 对应的 train/test 推理 dump，分别评估 `train` 和 `test` split，并把每个 split 的结果稳定落到 `splits/<split>/`。`test` split 默认对 `scene_0025` 到 `scene_0029` 调用 `GraspNetEval.eval_scene`，保存 scene-level accuracy 与 `scene_summary.json`；两个 split 都会基于 scene RGB-D 点云导出逐 grasp 的碰撞和 closing-region 诊断。
+
+默认输出目录：
+
+```text
+outputs/eval_graspnet_pointnet2_rs_width_0p003_0p08/
+  summary.json
+  splits/
+    train/
+      summary.json
+      diagnostics/
+        dataset_summary.json
+        grasps.jsonl
+        summary.json
+    test/
+      summary.json
+      scene_summary.json
+      scene_eval/
+        scene_0025_accuracy.npy
+        ...
+      diagnostics/
+        dataset_summary.json
+        grasps.jsonl
+        summary.json
+```
 
 当前可运行的 smoke 命令：
 
@@ -354,9 +447,11 @@ python -m grasp6d_real.scripts.eval_graspnet \
 python -m grasp6d_real.scripts.eval_graspnet \
   --config-name workspace/eval_graspnet_workspace \
   workspace.output_dir=outputs/eval_graspnet_smoke \
-  evaluation.dump_dir=outputs/infer_cvae_rs \
+  evaluation.splits=[test] \
+  evaluation.dump_dir=outputs/infer_cvae_sampler_direct_pointnet2_rs_width_0p003_0p08_test/dump \
   evaluation.run_scene_eval=false \
   evaluation.export_diagnostics=true \
+  evaluation.scene_ids=[25] \
   evaluation.max_frames=1 \
   evaluation.diagnostics.allow_missing=true
 ```
@@ -365,32 +460,35 @@ python -m grasp6d_real.scripts.eval_graspnet \
 
 ```bash
 python -m grasp6d_real.scripts.eval_graspnet \
-  --config-name workspace/eval_graspnet_workspace \
-  evaluation.dump_dir=outputs/infer_cvae_rs \
-  workspace.output_dir=outputs/eval_graspnet_rs
+  --config-name workspace/eval_graspnet_workspace
 ```
 
 常用评估参数：
 
-- `workspace.output_dir`：评估 workspace 输出目录；默认 `outputs/eval_graspnet_rs`。
+- `workspace.output_dir`：评估 workspace 输出目录；默认 `outputs/eval_graspnet_pointnet2_rs_width_0p003_0p08`。
 - `workspace.seed`：随机种子。
 - `workspace.device`：运行设备；评估适配层主要使用 CPU 和 GraspNetAPI。
-- `evaluation.dump_dir`：待评估的预测 dump 目录；默认 `outputs/infer_cvae_rs`。
-- `evaluation.scene_ids`：默认 `[25, 26, 27, 28, 29]`。
+- `evaluation.splits`：批量评估的 split 列表；默认 `[train, test]`。
+- `evaluation.dump_dirs`：按 split 指定预测 dump 目录；默认指向 `outputs/infer_cvae_sampler_direct_pointnet2_rs_width_0p003_0p08_train/dump` 和 `outputs/infer_cvae_sampler_direct_pointnet2_rs_width_0p003_0p08_test/dump`。
+- `evaluation.dump_dir`：单一 dump 目录覆盖；设置后会作为所有 split 的 dump 根目录，适合 smoke 或只跑一个 split。
+- `evaluation.scene_ids`：全局 scene 过滤；默认 `null`。
+- `evaluation.scene_ids_by_split`：按 split 指定 scene 过滤；默认 train 为 `null`，test 为 `[25, 26, 27, 28, 29]`。
 - `evaluation.run_scene_eval`：是否调用官方 `GraspNetEval.eval_scene`。
 - `evaluation.export_diagnostics`：是否导出逐 grasp 诊断。
 - `evaluation.top_k`：官方 scene evaluation 的 TOP_K，默认 `50`。
 - `evaluation.max_width`：传给 `GraspNetEval.eval_scene` 的最大夹爪宽度，默认 `0.1`。
-- `evaluation.max_frames`：诊断导出的最大 frame 数；只影响本地诊断，不改变官方 `eval_scene` 的 256 帧遍历。
+- `evaluation.max_frames` / `evaluation.max_frames_by_split`：诊断导出的最大 frame 数；只影响本地诊断，不改变官方 `eval_scene` 的 256 帧遍历。`max_frames=0` 会写出空诊断汇总，适合 smoke。
 - `evaluation.diagnostics.empty_thresh`：closing region 最小点数阈值。`valid_contact` 使用 `inner_count >= max(1, empty_thresh)` 判断。
 - `evaluation.diagnostics.allow_missing`：诊断阶段遇到缺失 dump 时是否按空预测处理。
-- `dataset.*`：默认使用 scene-level 配置 [configs/dataset/graspnet_realsense_scene.yaml](/home/waterbear/User_XEX/Projects/grasp6d_real/configs/dataset/graspnet_realsense_scene.yaml:1)，并覆盖为 `split: test`。
+- `dataset.*`：默认使用 scene-level 配置 [configs/dataset/graspnet_realsense_scene.yaml](/home/waterbear/User_XEX/Projects/grasp6d_real/configs/dataset/graspnet_realsense_scene.yaml:1)。
 
 诊断汇总指标口径：
 
 - `collision_grasp_ratio = num_collision / num_grasps`
 - `non_empty_closing_region_ratio = num_valid_contact / num_grasps`
 - `collision_free_and_valid_contact_ratio = num_collision_free_and_valid_contact / num_grasps`
+
+训练集三项指标位于 `splits/train/diagnostics/summary.json`，逐 grasp 明细位于 `splits/train/diagnostics/grasps.jsonl`，frame 级汇总在同一个 summary 的 `frames` 字段中。
 
 ## 6. 通用参数说明
 
@@ -413,7 +511,7 @@ object-level 训练默认来自 [configs/dataset/graspnet_realsense_object.yaml]
 - `dataset.camera`：相机名，当前常用 `realsense`。
 - `dataset.split`：配置中的默认 split；训练 workspace 实际会显式构造 `train` 和 `val` 两个 split。overfit validation 时会用 `train.overfit_split`。
 - `dataset.index_path`：原始帧 index 文件路径。
-- `dataset.processed_root`：预处理后的 object-level 数据目录。Evaluator workspace 会读取此项；Sampler workspace 当前代码固定读取 `data/graspnet_pointcloud`，没有使用该配置项。
+- `dataset.processed_root`：预处理后的 object-level 数据目录。Sampler / evaluator workspace 都读取此项。当前默认训练目录为 `data/graspnet_pointcloud_width_0p003_0p08`。
 - `dataset.sample_level`：样本粒度，训练 sampler / evaluator 使用 `object`，推理 / 评估配置使用 `scene`。
 
 Evaluator 额外使用以下负样本相关参数：
@@ -429,8 +527,8 @@ Evaluator 还可以混合 on-generator hard negatives。先用 sampler checkpoin
 
 ```bash
 python -m grasp6d_real.scripts.generate_evaluator_hard_negatives \
-  --processed-root data/graspnet_pointcloud \
-  --sampler-checkpoint outputs/train_cvae_sampler_rs/checkpoints/best.pt \
+  --processed-root data/graspnet_pointcloud_width_0p003_0p08 \
+  --sampler-checkpoint outputs/train_cvae_sampler_rs_width_0p003_0p08/checkpoints/best.pt \
   --output-root data/graspnet_generated_evaluator \
   --split train \
   --object-batch-size 16 \
@@ -520,10 +618,11 @@ Sampler checkpoint 行为：
 - 没有 `resume_path` 但 `workspace.output_dir/checkpoints/latest.pt` 存在时自动恢复。
 - 输出目录已有内容但没有 `latest.pt` 时会报错，要求设置 `checkpoint.overwrite=true` 或显式设置 `checkpoint.resume_path`。
 
-Evaluator checkpoint 行为：
+Evaluator checkpoint 行为与 sampler 对齐：
 
-- 只有 `checkpoint.resume_path` 会触发恢复。
-- 当前没有 sampler 那种自动恢复和 overwrite 保护逻辑。
+- 有 `checkpoint.resume_path` 时从该路径恢复。
+- 没有 `resume_path` 但 `workspace.output_dir/checkpoints/latest.pt` 存在时自动恢复。
+- 输出目录已有内容但没有 `latest.pt` 时会报错，要求设置 `checkpoint.overwrite=true` 或显式设置 `checkpoint.resume_path`。
 
 ### 6.7 Sampler loss
 
@@ -554,6 +653,8 @@ Evaluator checkpoint 行为：
 - `model.encoder.enable_feature_transform`：是否启用 PointNet feature transform。
 - `model.latent_dim`：CVAE latent 维度。
 - `model.grasp_dim`：内部 grasp 表示维度。当前为 `10`，对应 translation 3 + rotation_6d 6 + width 1。
+- `model.width_min`：sampler 输出 width 下界，默认 `0.003` m。
+- `model.width_max`：sampler 输出 width 上界，默认 `0.08` m。
 - `model.posterior_hidden_dims`：posterior MLP hidden dims。
 - `model.decoder_hidden_dims`：decoder MLP hidden dims。
 
@@ -575,9 +676,9 @@ Evaluator checkpoint 行为：
 - `model.gripper_depth`：将 grasp pose + width 展开为夹爪几何时使用的 depth。
 - `model.gripper_height`：将 grasp pose + width 展开为夹爪几何时使用的 height。
 
-### 6.11 Sampler logging / wandb
+### 6.11 Logging / wandb
 
-仅 sampler 默认训练配置中包含 `logging` 段并已实现 wandb。
+Sampler / evaluator 默认训练配置都包含 `logging` 段并已实现 wandb。
 
 - `logging.progress_bar`：是否使用 tqdm 进度条。
 - `logging.wandb.enabled`：是否启用 wandb。
@@ -590,11 +691,67 @@ Evaluator checkpoint 行为：
 - `logging.wandb.console`：wandb console 捕获方式。支持 `auto`、`off`、`wrap`、`redirect`、`wrap_raw`、`wrap_emu`，也接受 boolean 风格值。
 - `logging.wandb.tags`：wandb tags 列表。
 
-Evaluator 当前没有 wandb logging 段。
-
 ## 7. 典型覆盖组合
 
-### 7.1 快速检查 sampler 配置能否实例化并训练 1 个 epoch
+### 7.1 真实夹爪 width-clean 数据集 + sampler + evaluator 全流程
+
+先生成不破坏原始 `data/graspnet_pointcloud` 的 width-clean 数据集：
+
+```bash
+python -m grasp6d_real.scripts.filter_sampler_width_dataset \
+  --input-root data/graspnet_pointcloud \
+  --output-root data/graspnet_pointcloud_width_0p003_0p08 \
+  --width-min 0.003 \
+  --width-max 0.08 \
+  --num-workers 8 \
+  --overwrite
+```
+
+训练 sampler：
+
+```bash
+python -m grasp6d_real.scripts.train \
+  --config-name workspace/train_cvae_sampler_workspace \
+  dataset.processed_root=data/graspnet_pointcloud_width_0p003_0p08 \
+  model.width_min=0.003 \
+  model.width_max=0.08 \
+  workspace.device=cuda \
+  workspace.output_dir=outputs/train_cvae_sampler_rs_width_0p003_0p08 \
+  checkpoint.overwrite=true
+```
+
+训练 evaluator：
+
+```bash
+python -m grasp6d_real.scripts.train \
+  --config-name workspace/train_cvae_evaluator_workspace \
+  dataset.processed_root=data/graspnet_pointcloud_width_0p003_0p08 \
+  workspace.device=cuda \
+  workspace.output_dir=outputs/train_cvae_evaluator_rs_width_0p003_0p08 \
+  checkpoint.overwrite=true
+```
+
+PointNet++ sampler / evaluator 使用同一数据集：
+
+```bash
+python -m grasp6d_real.scripts.train \
+  --config-name workspace/train_cvae_sampler_pointnet2_workspace \
+  dataset.processed_root=data/graspnet_pointcloud_width_0p003_0p08 \
+  model.width_min=0.003 \
+  model.width_max=0.08 \
+  workspace.device=cuda \
+  workspace.output_dir=outputs/train_cvae_sampler_pointnet2_rs_width_0p003_0p08 \
+  checkpoint.overwrite=true
+
+python -m grasp6d_real.scripts.train \
+  --config-name workspace/train_cvae_evaluator_pointnet2_workspace \
+  dataset.processed_root=data/graspnet_pointcloud_width_0p003_0p08 \
+  workspace.device=cuda \
+  workspace.output_dir=outputs/train_cvae_evaluator_pointnet2_rs_width_0p003_0p08 \
+  checkpoint.overwrite=true
+```
+
+### 7.2 快速检查 sampler 配置能否实例化并训练 1 个 epoch
 
 ```bash
 python -m grasp6d_real.scripts.train \
@@ -614,7 +771,7 @@ python -m grasp6d_real.scripts.train \
   workspace.output_dir=outputs/smoke_sampler
 ```
 
-### 7.2 快速检查 evaluator 配置能否实例化并训练 1 个 epoch
+### 7.3 快速检查 evaluator 配置能否实例化并训练 1 个 epoch
 
 ```bash
 python -m grasp6d_real.scripts.train \
@@ -632,7 +789,7 @@ python -m grasp6d_real.scripts.train \
   workspace.output_dir=outputs/smoke_evaluator
 ```
 
-### 7.3 只查看 sampler 最终配置
+### 7.4 只查看 sampler 最终配置
 
 ```bash
 python -m grasp6d_real.scripts.train \
@@ -643,7 +800,7 @@ python -m grasp6d_real.scripts.train \
   --resolve
 ```
 
-### 7.4 只查看 evaluator 最终配置
+### 7.5 只查看 evaluator 最终配置
 
 ```bash
 python -m grasp6d_real.scripts.train \
@@ -658,7 +815,7 @@ python -m grasp6d_real.scripts.train \
 
 ### 8.1 输出目录已有内容时报错
 
-Sampler 训练中，如果输出目录已有内容但没有 `checkpoints/latest.pt`，会报错。这是为了避免误把新实验写进旧目录。
+Sampler / evaluator 训练中，如果输出目录已有内容但没有 `checkpoints/latest.pt`，会报错。这是为了避免误把新实验写进旧目录。
 
 处理方式：
 
@@ -666,11 +823,9 @@ Sampler 训练中，如果输出目录已有内容但没有 `checkpoints/latest.
 - 想恢复训练：加 `checkpoint.resume_path=<checkpoint>`。
 - 想保留旧输出：换一个新的 `workspace.output_dir`。
 
-Evaluator 当前没有同样的目录保护逻辑，建议仍然手动为每次正式实验指定清晰的 `workspace.output_dir`。
-
 ### 8.2 wandb 未安装
 
-Sampler 默认 `logging.wandb.enabled=true`。如果环境中没有安装 wandb，会报错。
+Sampler / evaluator 默认 `logging.wandb.enabled=true`。如果环境中没有安装 wandb，会报错。
 
 关闭方式：
 

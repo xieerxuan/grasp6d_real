@@ -147,24 +147,18 @@ def _label_generated_grasps(
     labels = np.full((generated.shape[0],), -1.0, dtype=np.float32)
     reasons = ["ignore_ambiguous"] * generated.shape[0]
     for index in range(generated.shape[0]):
-        if bool(collision_mask[index]):
-            labels[index] = 0.0
-            reasons[index] = "collision"
-            continue
-        if bool(empty_mask[index]):
-            labels[index] = 0.0
-            reasons[index] = "empty"
-            continue
-
         dist = float(nearest["distance"][index])
         rot = float(nearest["rotation_error"][index])
         width = float(nearest["width_error"][index])
         score = float(nearest["score"][index])
+        has_collision = bool(collision_mask[index])
+        is_empty = bool(empty_mask[index])
         is_positive = (
             dist <= positive_distance
             and rot <= positive_rotation
             and width <= positive_width
             and score >= positive_score
+            and not has_collision
         )
         if is_positive:
             if keep_positives:
@@ -177,9 +171,12 @@ def _label_generated_grasps(
             or rot >= negative_rotation
             or width >= negative_width
         )
-        if is_far_negative:
+        if has_collision and is_far_negative:
             labels[index] = 0.0
-            reasons[index] = "far_from_gt"
+            if has_collision and is_empty:
+                reasons[index] = "collision_empty_far_from_gt"
+            else:
+                reasons[index] = "collision_far_from_gt"
     return labels, reasons
 
 
@@ -570,9 +567,12 @@ def generate_dataset(args: argparse.Namespace) -> dict[str, Any]:
 
 def build_argparser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Generate on-sampler evaluator hard negatives.")
-    parser.add_argument("--processed-root", default="data/graspnet_pointcloud")
-    parser.add_argument("--sampler-checkpoint", required=True)
-    parser.add_argument("--output-root", default="data/graspnet_generated_evaluator")
+    parser.add_argument("--processed-root", default="data/graspnet_pointcloud_width_0p003_0p08")
+    parser.add_argument(
+        "--sampler-checkpoint",
+        default="outputs/train_cvae_sampler_pointnet2_rs_width_0p003_0p08/checkpoints/best.pt",
+    )
+    parser.add_argument("--output-root", default="data/graspnet_generated_evaluator_pointnet2_width_0p003_0p08")
     parser.add_argument("--split", default="train", choices=["train", "val", "test", "all"])
     parser.add_argument("--camera", default="realsense")
     parser.add_argument("--device", default="cuda")
@@ -595,7 +595,7 @@ def build_argparser() -> argparse.ArgumentParser:
     parser.add_argument("--negative-distance", type=float, default=0.03)
     parser.add_argument("--negative-rotation-deg", type=float, default=45.0)
     parser.add_argument("--negative-width", type=float, default=0.04)
-    parser.add_argument("--width-min", type=float, default=0.0)
+    parser.add_argument("--width-min", type=float, default=0.003)
     parser.add_argument("--width-max", type=float, default=0.08)
     parser.add_argument("--gripper-depth", type=float, default=0.02)
     parser.add_argument("--gripper-height", type=float, default=DEFAULT_GRIPPER_HEIGHT)

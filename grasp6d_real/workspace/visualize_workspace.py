@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+from grasp6d_real.graspnet.constants import REAL_GRIPPER_WIDTH_MAX, REAL_GRIPPER_WIDTH_MIN
 from grasp6d_real.graspnet.depth_to_cloud import depth_to_cloud
 from grasp6d_real.graspnet.io import load_rgbd_frame
 from grasp6d_real.visualization.debug_panels import MultiPanelGraspVisualizer
+from grasp6d_real.visualization.evaluator_combined_vis import inspect_evaluator_combined_sample
+from grasp6d_real.visualization.franka_gt_grasp_vis import inspect_franka_gt_grasp
 from grasp6d_real.visualization.open3d_vis import save_and_show_scene_cloud, save_rgb_depth_artifacts
 from grasp6d_real.visualization.prediction_panels import PredictionPanelVisualizer, prepare_prediction_visualization_data
 from grasp6d_real.visualization.processed_sample_vis import inspect_processed_sample
-from grasp6d_real.visualization.raw_sampler_grasp_vis import inspect_raw_sampler_grasps
+from grasp6d_real.visualization.raw_sampler_grasp_vis import inspect_sampler_sampled_grasps
 from grasp6d_real.workspace.base_workspace import BaseWorkspace
 import json
 
@@ -23,6 +26,10 @@ class VisualizeWorkspace(BaseWorkspace):
             return self._run_vis_processed_sample()
         if self.name == "vis_raw_sampler_grasp":
             return self._run_vis_raw_sampler_grasp()
+        if self.name == "vis_evaluator_combined":
+            return self._run_vis_evaluator_combined()
+        if self.name == "vis_franka_gt_grasp":
+            return self._run_vis_franka_gt_grasp()
         if self.name == "vis_prediction":
             return self._run_vis_prediction()
 
@@ -97,6 +104,96 @@ class VisualizeWorkspace(BaseWorkspace):
         )
         return summary
 
+    def _run_vis_evaluator_combined(self) -> dict:
+        result = inspect_evaluator_combined_sample(
+            processed_root=self.cfg.processed_root,
+            output_dir=self.output_dir,
+            split=str(self.cfg.get("split", "train")),
+            camera=self.cfg.get("camera"),
+            sample_index=int(self.cfg.get("sample_index", 0)),
+            seed=int(self.cfg.get("seed", self.cfg.workspace.get("seed", 0))),
+            max_samples=self.cfg.get("max_samples"),
+            negative_ratio=float(self.cfg.get("negative_ratio", 0.0)),
+            hard_negative_ratio=float(self.cfg.get("hard_negative_ratio", 0.5)),
+            translation_noise_scale=float(self.cfg.get("translation_noise_scale", 0.015)),
+            rotation_noise_scale=float(self.cfg.get("rotation_noise_scale", 0.35)),
+            min_negative_translation=float(self.cfg.get("min_negative_translation", 0.01)),
+            gripper_depth=float(self.cfg.get("gripper_depth", 0.02)),
+            gripper_height=float(self.cfg.get("gripper_height", 0.02)),
+            gripper_num_points=int(self.cfg.get("gripper_num_points", 128)),
+            show_fork_gripper=bool(self.cfg.get("show_fork_gripper", True)),
+            gripper_line_width=float(self.cfg.get("gripper_line_width", 0.002)),
+            open_window=bool(self.cfg.get("open_window", True)),
+            save_screenshot=bool(self.cfg.get("save_screenshot", True)),
+            point_size=float(self.cfg.get("point_size", 3.0)),
+            window_width=int(self.cfg.get("window_width", 1280)),
+            window_height=int(self.cfg.get("window_height", 900)),
+        )
+
+        selection = result["report"]["selection"]
+        geometry = result["report"]["geometry"]
+        evaluator_sample = result["report"]["evaluator_sample"]
+        summary = self.summary()
+        summary.update(
+            {
+                "processed_root": str(self.cfg.processed_root),
+                "sample_id": str(selection["sample_id"]),
+                "scene_id": str(selection["scene_id"]),
+                "frame_id": str(selection["frame_id"]),
+                "object_id": int(selection["object_id"]),
+                "label": float(evaluator_sample["label"]),
+                "negative_kind": str(evaluator_sample["negative_kind"]),
+                "object_point_count": int(geometry["object_point_count"]),
+                "gripper_point_count": int(geometry["gripper_point_count"]),
+                "combined_point_count": int(geometry["combined_point_count"]),
+                "artifacts": result["artifacts"],
+                "report_path": str(result["report_path"]),
+            }
+        )
+        return summary
+
+    def _run_vis_franka_gt_grasp(self) -> dict:
+        result = inspect_franka_gt_grasp(
+            dataset_root=self.cfg.dataset_root,
+            output_dir=self.output_dir,
+            scene_id=self.cfg.scene_id,
+            frame_id=self.cfg.frame_id,
+            object_id=int(self.cfg.get("object_id")),
+            camera=self.cfg.camera,
+            fric_coef_thresh=float(self.cfg.get("fric_coef_thresh", 0.4)),
+            width_min=self.cfg.get("width_min"),
+            width_max=self.cfg.get("width_max"),
+            grasp_index=int(self.cfg.get("grasp_index", 0)),
+            sort_by_score=bool(self.cfg.get("sort_by_score", True)),
+            franka_urdf_path=str(self.cfg.get("franka_urdf_path", "assets/franka_hand_only/franka_hand.urdf")),
+            open_window=bool(self.cfg.get("open_window", True)),
+            save_screenshot=bool(self.cfg.get("save_screenshot", True)),
+            save_matplotlib=bool(self.cfg.get("save_matplotlib", True)),
+            point_size=float(self.cfg.get("point_size", 2.0)),
+            window_width=int(self.cfg.get("window_width", 1280)),
+            window_height=int(self.cfg.get("window_height", 900)),
+        )
+
+        selection = result["report"]["selection"]
+        gt_grasp = result["report"]["gt_grasp"]
+        summary = self.summary()
+        summary.update(
+            {
+                "dataset_root": str(self.cfg.dataset_root),
+                "scene_id": str(selection["scene_id"]),
+                "frame_id": str(selection["frame_id"]),
+                "camera": str(selection["camera"]),
+                "object_id": int(selection["object_id"]),
+                "num_gt_grasps": int(gt_grasp["num_total"]),
+                "num_width_filtered_grasps": int(gt_grasp["num_width_filtered"]),
+                "selected_width": float(gt_grasp["selected_width"]),
+                "selected_score": float(gt_grasp["selected_score"]),
+                "artifacts": result["artifacts"],
+                "report_path": str(result["report_path"]),
+            }
+        )
+        return summary
+
     def _run_vis_debug_panels(self) -> dict:
         visualizer = MultiPanelGraspVisualizer(
             dataset_root=self.cfg.dataset_root,
@@ -157,19 +254,30 @@ class VisualizeWorkspace(BaseWorkspace):
         return summary
 
     def _run_vis_raw_sampler_grasp(self) -> dict:
-        result = inspect_raw_sampler_grasps(
+        sampler_cfg = self.cfg.get("sampler", {})
+        result = inspect_sampler_sampled_grasps(
             dataset_root=self.cfg.dataset_root,
             output_dir=self.output_dir,
             scene_id=self.cfg.scene_id,
             frame_id=self.cfg.frame_id,
             object_id=int(self.cfg.get("object_id")),
+            sampler_checkpoint=sampler_cfg.get("checkpoint", self.cfg.get("sampler_checkpoint")),
+            sampler_type=str(sampler_cfg.get("type", self.cfg.get("sampler_type", "cvae"))),
+            device=str(self.cfg.workspace.get("device", "cpu")),
             camera=self.cfg.camera,
-            fric_coef_thresh=float(self.cfg.get("fric_coef_thresh", 0.4)),
+            num_points=int(sampler_cfg.get("num_points", self.cfg.get("num_points", 1024))),
+            num_grasp_samples=int(sampler_cfg.get("num_grasp_samples", self.cfg.get("num_grasp_samples", 20))),
+            sampling_method=sampler_cfg.get("sampling_method", self.cfg.get("sampling_method")),
+            num_inference_steps=sampler_cfg.get("num_inference_steps", self.cfg.get("num_inference_steps")),
+            eta=sampler_cfg.get("eta", self.cfg.get("eta")),
+            outlier_method=str(sampler_cfg.get("outlier_method", self.cfg.get("outlier_method", "statistical"))),
+            outlier_nb_neighbors=int(
+                sampler_cfg.get("outlier_nb_neighbors", self.cfg.get("outlier_nb_neighbors", 20))
+            ),
+            outlier_std_ratio=float(sampler_cfg.get("outlier_std_ratio", self.cfg.get("outlier_std_ratio", 2.0))),
             open_window=bool(self.cfg.get("open_window", True)),
             point_size=float(self.cfg.get("point_size", 2.0)),
-            max_grasps_to_show=(
-                None if self.cfg.get("max_grasps_to_show") is None else int(self.cfg.get("max_grasps_to_show"))
-            ),
+            gripper_line_width=float(self.cfg.get("gripper_line_width", 0.002)),
         )
 
         selection = result["report"]["selection"]
@@ -187,6 +295,8 @@ class VisualizeWorkspace(BaseWorkspace):
                 "downsampled": bool(object_cloud["downsampled"]),
                 "num_sampler_grasps": int(sampler_grasps["num_total"]),
                 "num_grasps_shown": int(sampler_grasps["num_shown"]),
+                "sampler_type": str(sampler_grasps["sampler_type"]),
+                "sampler_checkpoint": str(sampler_grasps["sampler_checkpoint"]),
                 "artifacts": result["artifacts"],
                 "report_path": str(result["report_path"]),
             }
@@ -227,7 +337,9 @@ class VisualizeWorkspace(BaseWorkspace):
                 refiner_num_steps=int(prediction_cfg.get("refiner_num_steps", 10)),
                 refiner_step_size=float(prediction_cfg.get("refiner_step_size", 0.005)),
                 refiner_translation_radius=float(prediction_cfg.get("refiner_translation_radius", 0.2)),
-                refiner_width_range=list(prediction_cfg.get("refiner_width_range", [0.0, 0.08])),
+                refiner_width_range=list(
+                    prediction_cfg.get("refiner_width_range", [REAL_GRIPPER_WIDTH_MIN, REAL_GRIPPER_WIDTH_MAX])
+                ),
                 selection_mode=prediction_cfg.get("selection_mode"),
                 oracle_fric_coef_thresh=float(prediction_cfg.get("oracle_fric_coef_thresh", 0.4)),
                 oracle_distance_weight=float(prediction_cfg.get("oracle_distance_weight", 20.0)),
@@ -249,6 +361,7 @@ class VisualizeWorkspace(BaseWorkspace):
                 collision_post_refine_check=bool(collision_cfg.get("post_refine_check", True)),
                 pre_collision_filter=dict(pre_collision_filter_cfg),
                 final_collision_filter=dict(final_collision_filter_cfg),
+                franka_urdf_path=str(prediction_cfg.get("franka_urdf_path", "assets/franka_hand_only/franka_hand.urdf")),
             )
             report = {
                 "selection": {
@@ -332,7 +445,9 @@ class VisualizeWorkspace(BaseWorkspace):
             refiner_num_steps=int(prediction_cfg.get("refiner_num_steps", 10)),
             refiner_step_size=float(prediction_cfg.get("refiner_step_size", 0.005)),
             refiner_translation_radius=float(prediction_cfg.get("refiner_translation_radius", 0.2)),
-            refiner_width_range=list(prediction_cfg.get("refiner_width_range", [0.0, 0.08])),
+            refiner_width_range=list(
+                prediction_cfg.get("refiner_width_range", [REAL_GRIPPER_WIDTH_MIN, REAL_GRIPPER_WIDTH_MAX])
+            ),
             selection_mode=prediction_cfg.get("selection_mode"),
             oracle_fric_coef_thresh=float(prediction_cfg.get("oracle_fric_coef_thresh", 0.4)),
             oracle_distance_weight=float(prediction_cfg.get("oracle_distance_weight", 20.0)),
@@ -352,6 +467,7 @@ class VisualizeWorkspace(BaseWorkspace):
             collision_post_refine_check=bool(collision_cfg.get("post_refine_check", True)),
             pre_collision_filter=dict(pre_collision_filter_cfg),
             final_collision_filter=dict(final_collision_filter_cfg),
+            franka_urdf_path=str(prediction_cfg.get("franka_urdf_path", "assets/franka_hand_only/franka_hand.urdf")),
             scene_width=int(self.cfg.get("window_width", 1680)),
             scene_height=int(self.cfg.get("window_height", 980)),
             open_window=open_window,

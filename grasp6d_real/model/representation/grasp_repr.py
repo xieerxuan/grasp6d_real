@@ -17,7 +17,8 @@ DEFAULT_GRIPPER_HEIGHT = 0.02
 DEFAULT_GRIPPER_FINGER_WIDTH = 0.004
 DEFAULT_GRIPPER_DEPTH_BASE = 0.02
 DEFAULT_GRIPPER_TAIL_LENGTH = 0.04
-DEFAULT_GRIPPER_NUM_POINTS = 128
+DEFAULT_GRIPPER_PALM_WIDTH = 0.08
+DEFAULT_GRIPPER_NUM_POINTS = 256
 
 
 @dataclass(frozen=True)
@@ -26,6 +27,7 @@ class ParallelJawGripperConfig:
     finger_width: float = DEFAULT_GRIPPER_FINGER_WIDTH
     depth_base: float = DEFAULT_GRIPPER_DEPTH_BASE
     tail_length: float = DEFAULT_GRIPPER_TAIL_LENGTH
+    palm_width: float = DEFAULT_GRIPPER_PALM_WIDTH
 
 
 def _as_gripper_config(config: ParallelJawGripperConfig | None) -> ParallelJawGripperConfig:
@@ -83,6 +85,7 @@ def _canonical_control_points_np(
     finger_width = np.asarray(config.finger_width, dtype=dtype)
     depth_base = np.asarray(config.depth_base, dtype=dtype)
     tail_length = np.asarray(config.tail_length, dtype=dtype)
+    palm_width = np.asarray(config.palm_width, dtype=dtype)
     width = np.asarray(width, dtype=dtype)
     depth = np.asarray(depth, dtype=dtype)
     height = np.asarray(height, dtype=dtype)
@@ -170,6 +173,7 @@ def _canonical_gripper_points_np(
     finger_width = np.asarray(config.finger_width, dtype=dtype)
     depth_base = np.asarray(config.depth_base, dtype=dtype)
     tail_length = np.asarray(config.tail_length, dtype=dtype)
+    palm_width = np.asarray(config.palm_width, dtype=dtype)
     width = np.asarray(width, dtype=dtype)
     depth = np.asarray(depth, dtype=dtype)
     height = np.asarray(height, dtype=dtype)
@@ -178,11 +182,14 @@ def _canonical_gripper_points_np(
     half_width = width * 0.5
     half_height = height * 0.5
     half_finger_width = finger_width * 0.5
+    half_palm_width = palm_width * 0.5
     palm_back_x = -(depth_base + finger_width)
+    palm_front_x = -depth_base
     tail_back_x = -(tail_length + depth_base + finger_width)
-    finger_x = np.linspace(0.0, 1.0, num=max(num_points // 2, 2), dtype=dtype)
-    palm_x = np.linspace(0.0, 1.0, num=max(num_points // 4, 2), dtype=dtype)
-    tail_x = np.linspace(0.0, 1.0, num=max(num_points // 8, 2), dtype=dtype)
+    finger_x = np.linspace(0.0, 1.0, num=max(num_points // 8, 4), dtype=dtype)
+    palm_x = np.linspace(0.0, 1.0, num=max(num_points // 16, 4), dtype=dtype)
+    palm_y = np.linspace(0.0, 1.0, num=max(num_points // 16, 4), dtype=dtype)
+    tail_x = np.linspace(0.0, 1.0, num=max(num_points // 16, 4), dtype=dtype)
 
     points: list[np.ndarray] = []
 
@@ -192,26 +199,33 @@ def _canonical_gripper_points_np(
     def _append_point(x: np.ndarray, y: np.ndarray, z: np.ndarray) -> None:
         points.append(_point(x, y, z))
 
+    def _lerp(start: np.ndarray, end: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+        return start + (end - start) * alpha
+
     for side in (-1.0, 1.0):
         center_y = side * half_width
         inner_y = side * (half_width - half_finger_width)
         outer_y = side * (half_width + half_finger_width)
+        finger_y_values = (inner_y, outer_y, center_y)
         for x_alpha in finger_x:
-            x = palm_back_x + (depth - palm_back_x) * np.asarray(x_alpha, dtype=dtype)
+            x = _lerp(palm_back_x, depth, np.asarray(x_alpha, dtype=dtype))
+            for y in finger_y_values:
+                _append_point(x + zeros, y, half_height)
+                _append_point(x + zeros, y, -half_height)
             _append_point(x + zeros, inner_y, zeros)
             _append_point(x + zeros, outer_y, zeros)
-            _append_point(x + zeros, center_y, half_height)
-            _append_point(x + zeros, center_y, -half_height)
 
     for x_alpha in palm_x:
-        x = palm_back_x * (1.0 - np.asarray(x_alpha, dtype=dtype))
-        _append_point(x + zeros, -half_width, zeros)
-        _append_point(x + zeros, half_width, zeros)
-        _append_point(x + zeros, zeros, half_height)
-        _append_point(x + zeros, zeros, -half_height)
+        x = _lerp(palm_back_x, palm_front_x, np.asarray(x_alpha, dtype=dtype))
+        for y_alpha in palm_y:
+            y = _lerp(-half_palm_width, half_palm_width, np.asarray(y_alpha, dtype=dtype))
+            _append_point(x + zeros, y, half_height)
+            _append_point(x + zeros, y, -half_height)
+        _append_point(x + zeros, -half_palm_width, zeros)
+        _append_point(x + zeros, half_palm_width, zeros)
 
     for x_alpha in tail_x:
-        x = tail_back_x + (palm_back_x - tail_back_x) * np.asarray(x_alpha, dtype=dtype)
+        x = _lerp(tail_back_x, palm_back_x, np.asarray(x_alpha, dtype=dtype))
         _append_point(x + zeros, zeros, zeros)
         _append_point(x + zeros, zeros, half_height)
         _append_point(x + zeros, zeros, -half_height)
@@ -238,42 +252,54 @@ def _canonical_gripper_points_torch(
     finger_width = torch.as_tensor(float(config.finger_width), dtype=dtype, device=device)
     depth_base = torch.as_tensor(float(config.depth_base), dtype=dtype, device=device)
     tail_length = torch.as_tensor(float(config.tail_length), dtype=dtype, device=device)
+    palm_width = torch.as_tensor(float(config.palm_width), dtype=dtype, device=device)
 
     zeros = torch.zeros_like(width)
     half_width = width * 0.5
     half_height = height * 0.5
     half_finger_width = finger_width * 0.5
+    half_palm_width = palm_width * 0.5
     palm_back_x = -(depth_base + finger_width)
+    palm_front_x = -depth_base
     tail_back_x = -(tail_length + depth_base + finger_width)
-    finger_x = torch.linspace(0.0, 1.0, steps=max(num_points // 2, 2), dtype=dtype, device=device)
-    palm_x = torch.linspace(0.0, 1.0, steps=max(num_points // 4, 2), dtype=dtype, device=device)
-    tail_x = torch.linspace(0.0, 1.0, steps=max(num_points // 8, 2), dtype=dtype, device=device)
+    finger_x = torch.linspace(0.0, 1.0, steps=max(num_points // 8, 4), dtype=dtype, device=device)
+    palm_x = torch.linspace(0.0, 1.0, steps=max(num_points // 16, 4), dtype=dtype, device=device)
+    palm_y = torch.linspace(0.0, 1.0, steps=max(num_points // 16, 4), dtype=dtype, device=device)
+    tail_x = torch.linspace(0.0, 1.0, steps=max(num_points // 16, 4), dtype=dtype, device=device)
 
     points: list[torch.Tensor] = []
 
     def _append_point(x: torch.Tensor, y: torch.Tensor, z: torch.Tensor) -> None:
+        x, y, z = torch.broadcast_tensors(x, y, z)
         points.append(torch.stack([x, y, z], dim=-1))
+
+    def _lerp(start: torch.Tensor, end: torch.Tensor, alpha: torch.Tensor) -> torch.Tensor:
+        return start + (end - start) * alpha
 
     for side in (-1.0, 1.0):
         center_y = half_width * side
         inner_y = half_width * side - half_finger_width * side
         outer_y = half_width * side + half_finger_width * side
+        finger_y_values = (inner_y, outer_y, center_y)
         for x_alpha in finger_x:
-            x = palm_back_x + (depth - palm_back_x) * x_alpha
+            x = _lerp(palm_back_x, depth, x_alpha)
+            for y in finger_y_values:
+                _append_point(x + zeros, y, half_height)
+                _append_point(x + zeros, y, -half_height)
             _append_point(x + zeros, inner_y, zeros)
             _append_point(x + zeros, outer_y, zeros)
-            _append_point(x + zeros, center_y, half_height)
-            _append_point(x + zeros, center_y, -half_height)
 
     for x_alpha in palm_x:
-        x = palm_back_x * (1.0 - x_alpha)
-        _append_point(x + zeros, -half_width, zeros)
-        _append_point(x + zeros, half_width, zeros)
-        _append_point(x + zeros, zeros, half_height)
-        _append_point(x + zeros, zeros, -half_height)
+        x = _lerp(palm_back_x, palm_front_x, x_alpha)
+        for y_alpha in palm_y:
+            y = _lerp(-half_palm_width, half_palm_width, y_alpha)
+            _append_point(x + zeros, y, half_height)
+            _append_point(x + zeros, y, -half_height)
+        _append_point(x + zeros, -half_palm_width, zeros)
+        _append_point(x + zeros, half_palm_width, zeros)
 
     for x_alpha in tail_x:
-        x = tail_back_x + (palm_back_x - tail_back_x) * x_alpha
+        x = _lerp(tail_back_x, palm_back_x, x_alpha)
         _append_point(x + zeros, zeros, zeros)
         _append_point(x + zeros, zeros, half_height)
         _append_point(x + zeros, zeros, -half_height)
@@ -855,6 +881,7 @@ __all__ = [
     "DEFAULT_GRIPPER_FINGER_WIDTH",
     "DEFAULT_GRIPPER_HEIGHT",
     "DEFAULT_GRIPPER_NUM_POINTS",
+    "DEFAULT_GRIPPER_PALM_WIDTH",
     "DEFAULT_GRIPPER_TAIL_LENGTH",
     "ParallelJawGripperConfig",
     "control_point_distance",

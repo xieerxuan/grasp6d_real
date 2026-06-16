@@ -7957,3 +7957,43 @@
 [2026-06-14 23:00:54,163][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
 [2026-06-14 23:00:54,238][TrainCVAEEvaluatorWorkspace][INFO] - workspace=TrainCVAEEvaluatorWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_evaluator_pointnet2_rs_regularized
 [2026-06-14 23:01:02,716][TrainCVAEEvaluatorWorkspace][INFO] - wandb logging enabled project=grasp6d-real name=train_cvae_evaluator_pointnet2_rs_regularized
+[2026-06-15 01:15:50,596][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-15 01:15:50,597][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-15 01:15:50,597][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-15 01:15:50,638][TrainCVAESamplerWorkspace][INFO] - checkpoint.overwrite=true; removing existing output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_sampler_pointnet2_rs
+[2026-06-15 01:15:50,651][TrainCVAESamplerWorkspace][INFO] - workspace=TrainCVAESamplerWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_sampler_pointnet2_rs
+[2026-06-15 01:16:51,890][TrainCVAESamplerWorkspace][INFO] - wandb logging enabled project=grasp6d-real name=train_cvae_sampler_pointnet2_rs
+[2026-06-15 01:21:02,164][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-15 01:21:02,165][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-15 01:21:02,165][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-15 01:21:02,212][TrainCVAEEvaluatorWorkspace][INFO] - checkpoint.overwrite=true; removing existing output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_evaluator_pointnet2_rs_regularized
+[2026-06-15 01:21:02,232][TrainCVAEEvaluatorWorkspace][INFO] - workspace=TrainCVAEEvaluatorWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_evaluator_pointnet2_rs_regularized
+[2026-06-15 01:21:06,989][TrainCVAEEvaluatorWorkspace][INFO] - wandb logging enabled project=grasp6d-real name=train_cvae_evaluator_pointnet2_rs_regularized
+[2026-06-15 02:14:55,150][TrainCVAEEvaluatorWorkspace][INFO] - completed mode=train
+[2026-06-15 05:34:00,594][TrainCVAESamplerWorkspace][INFO] - completed mode=train
+[2026-06-15 10:04:58,533][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-15 10:04:58,533][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-15 10:04:58,533][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-15 10:04:58,606][TrainCVAESamplerWorkspace][INFO] - workspace=TrainCVAESamplerWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_sampler_pointnet2_rs_width_0p003_0p08
+[2026-06-15 10:06:15,619][TrainCVAESamplerWorkspace][INFO] - wandb logging enabled project=grasp6d-real name=train_cvae_sampler_pointnet2_rs
+[2026-06-15 14:06:29,900][TrainCVAESamplerWorkspace][INFO] - completed mode=train
+[2026-06-15 14:23:06,847][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-15 14:23:06,847][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-15 14:23:06,847][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-15 14:23:06,897][TrainCVAEEvaluatorWorkspace][INFO] - workspace=TrainCVAEEvaluatorWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_evaluator_rs_width_0p003_0p08
+[2026-06-15 14:23:13,569][TrainCVAEEvaluatorWorkspace][INFO] - wandb logging enabled project=grasp6d-real name=train_cvae_evaluator_rs_regularized
+[2026-06-15 14:42:25,654][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-15 14:42:25,662][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-15 14:42:25,662][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-15 14:42:25,708][TrainCVAEEvaluatorWorkspace][INFO] - workspace=TrainCVAEEvaluatorWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_evaluator_pointnet2_rs_width_0p003_0p08
+[2026-06-15 14:43:05,843][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-15 14:43:05,851][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-15 14:43:05,851][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-15 14:47:20,559][root][WARNING] - Failed to import geometry msgs in rigid_transformations.py.
+[2026-06-15 14:47:20,559][root][WARNING] - Failed to import ros dependencies in rigid_transforms.py
+[2026-06-15 14:47:20,559][root][WARNING] - autolab_core not installed as catkin package, RigidTransform ros methods will be unavailable
+[2026-06-15 14:47:20,600][TrainCVAEEvaluatorWorkspace][INFO] - checkpoint.overwrite=true; removing existing output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_evaluator_pointnet2_rs_width_0p003_0p08
+[2026-06-15 14:47:20,605][TrainCVAEEvaluatorWorkspace][INFO] - workspace=TrainCVAEEvaluatorWorkspace mode=train output_dir=/home/waterbear/User_XEX/Projects/grasp6d_real/outputs/train_cvae_evaluator_pointnet2_rs_width_0p003_0p08
+[2026-06-15 14:47:23,109][TrainCVAEEvaluatorWorkspace][INFO] - using balanced generated evaluator dataset split=train epoch_size=95242 positive_fraction=0.500 generated_negative_fraction=0.600 generated_samples=100000
+[2026-06-15 14:47:32,487][TrainCVAEEvaluatorWorkspace][INFO] - wandb logging enabled project=grasp6d-real name=train_cvae_evaluator_pointnet2_rs_width_0p003_0p08
+[2026-06-15 15:36:21,778][TrainCVAEEvaluatorWorkspace][INFO] - completed mode=train

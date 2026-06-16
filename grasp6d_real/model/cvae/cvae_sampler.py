@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import torch
 from torch import nn
 
+from grasp6d_real.graspnet.constants import REAL_GRIPPER_WIDTH_MAX, REAL_GRIPPER_WIDTH_MIN
 from grasp6d_real.model.cvae.cvae_decoder import CVAEDecoder
 from grasp6d_real.model.encoder import PointNetEncoder
 
@@ -48,6 +49,8 @@ class CVAESampler(nn.Module):
         grasp_dim: int = 10,
         posterior_hidden_dims: Sequence[int] = (512, 256),
         decoder_hidden_dims: Sequence[int] = (512, 256),
+        width_min: float = REAL_GRIPPER_WIDTH_MIN,
+        width_max: float = REAL_GRIPPER_WIDTH_MAX,
     ) -> None:
         super().__init__()
         if int(latent_dim) <= 0:
@@ -61,6 +64,10 @@ class CVAESampler(nn.Module):
         self.grasp_dim = int(grasp_dim)
         self.posterior_hidden_dims = _validate_hidden_dims(posterior_hidden_dims)
         self.decoder_hidden_dims = _validate_hidden_dims(decoder_hidden_dims)
+        self.width_min = float(width_min)
+        self.width_max = float(width_max)
+        if self.width_min > self.width_max:
+            raise ValueError(f"width_min must be <= width_max, got {(self.width_min, self.width_max)}")
 
         self.posterior_encoder = self._clone_point_encoder(
             encoder,
@@ -80,6 +87,8 @@ class CVAESampler(nn.Module):
             latent_dim=self.latent_dim,
             grasp_dim=self.grasp_dim,
             hidden_dims=self.decoder_hidden_dims,
+            width_min=self.width_min,
+            width_max=self.width_max,
         )
 
     @staticmethod

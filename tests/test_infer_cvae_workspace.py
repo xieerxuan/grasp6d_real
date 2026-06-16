@@ -41,4 +41,12 @@ def test_infer_config_can_instantiate_workspace() -> None:
     assert cfg.inference.collision.enabled is True
     assert cfg.inference.save_dump is True
     assert cfg.inference.dump_dir is None
-    assert str(cfg.inference.sampler_checkpoint).endswith("outputs/train_cvae_sampler_rs/checkpoints/best.pt")
+    assert list(cfg.inference.width_range) == [0.003, 0.08]
+    assert list(cfg.inference.refiner.width_range) == [0.003, 0.08]
+    assert cfg.name == "infer_cvae_pointnet2_rs_width_0p003_0p08"
+    assert str(cfg.inference.sampler_checkpoint).endswith(
+        "outputs/train_cvae_sampler_pointnet2_rs_width_0p003_0p08/checkpoints/best.pt"
+    )
+    assert str(cfg.inference.evaluator_checkpoint).endswith(
+        "outputs/train_cvae_evaluator_pointnet2_rs_width_0p003_0p08/checkpoints/best.pt"
+    )

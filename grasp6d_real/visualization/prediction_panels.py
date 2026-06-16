@@ -15,6 +15,7 @@ from hydra.utils import instantiate
 from grasp6d_real.common.config import config_root, resolve_path
 from grasp6d_real.common.pointcloud import PointCloudSamplingResult, clean_and_sample_points
 from grasp6d_real.common.rotation import matrix_to_rotation_6d_np, rotation_6d_to_matrix_np
+from grasp6d_real.graspnet.constants import REAL_GRIPPER_WIDTH_MAX, REAL_GRIPPER_WIDTH_MIN
 from grasp6d_real.graspnet.depth_to_cloud import depth_to_cloud
 from grasp6d_real.graspnet.io import load_rgbd_frame, normalize_frame_id, normalize_scene_id
 from grasp6d_real.graspnet.label_adapter import load_object_grasps_for_frame, localize_object_grasps
@@ -31,11 +32,14 @@ from grasp6d_real.visualization.debug_panels import (
     _import_open3d,
     list_scene_to_frames,
 )
+from grasp6d_real.visualization.franka_gt_grasp_vis import create_franka_hand_mesh
 from grasp6d_real.visualization.grasp_vis import grasp_group_to_open3d_geometries
 from grasp6d_real.visualization.open3d_vis import make_open3d_point_cloud
 
 DEFAULT_GRIPPER_DEPTH = 0.02
 GRASPNET_ORACLE_MODES = {"graspnet_oracle", "oracle"}
+RAW_SAMPLER_TOP_K = 10
+RAW_SAMPLER_GRIPPER_LINE_WIDTH = 0.0015
 
 
 def _can_create_open3d_window() -> tuple[bool, str]:
@@ -107,6 +111,8 @@ def _instantiate_cvae_sampler_from_checkpoint(
         grasp_dim=int(_cfg_get(model_cfg, "grasp_dim")),
         posterior_hidden_dims=_cfg_get(model_cfg, "posterior_hidden_dims", [512, 256]),
         decoder_hidden_dims=_cfg_get(model_cfg, "decoder_hidden_dims", [512, 256]),
+        width_min=float(_cfg_get(model_cfg, "width_min", REAL_GRIPPER_WIDTH_MIN)),
+        width_max=float(_cfg_get(model_cfg, "width_max", REAL_GRIPPER_WIDTH_MAX)),
     ).to(device)
     model.load_state_dict(checkpoint["model"])
     model.eval()
@@ -266,6 +272,128 @@ def _grasp_repr_to_grasp_group(
     return GraspGroup(grasp_17d.astype(np.float32, copy=False))
 
 
+def _grasp_group_to_franka_geometries(
+    grasp_group: GraspGroup,
+    *,
+    franka_urdf_path: str | Path = "assets/franka_hand_only/franka_hand.urdf",
+) -> list[Any]:
+    grasp_array = np.asarray(grasp_group.grasp_group_array, dtype=np.float32).reshape(-1, 17)
+    if grasp_array.shape[0] == 0:
+        return []
+    return [create_franka_hand_mesh(grasp, urdf_path=franka_urdf_path) for grasp in grasp_array]
+
+
+def _create_mesh_box(width: float, height: float, depth: float):
+    o3d = _import_open3d()[0]
+    box = o3d.geometry.TriangleMesh()
+    vertices = np.array(
+        [
+            [0.0, 0.0, 0.0],
+            [width, 0.0, 0.0],
+            [0.0, 0.0, depth],
+            [width, 0.0, depth],
+            [0.0, height, 0.0],
+            [width, height, 0.0],
+            [0.0, height, depth],
+            [width, height, depth],
+        ],
+        dtype=np.float64,
+    )
+    triangles = np.array(
+        [
+            [0, 2, 1],
+            [1, 2, 3],
+            [4, 5, 6],
+            [5, 7, 6],
+            [0, 1, 4],
+            [1, 5, 4],
+            [2, 6, 3],
+            [3, 6, 7],
+            [0, 4, 2],
+            [2, 4, 6],
+            [1, 3, 5],
+            [3, 7, 5],
+        ],
+        dtype=np.int32,
+    )
+    box.vertices = o3d.utility.Vector3dVector(vertices)
+    box.triangles = o3d.utility.Vector3iVector(triangles)
+    return box
+
+
+def _make_thin_gripper_mesh(grasp_row: np.ndarray, *, thickness: float):
+    o3d = _import_open3d()[0]
+    grasp = np.asarray(grasp_row, dtype=np.float32).reshape(17)
+    score = float(grasp[0])
+    width = float(grasp[1])
+    depth = float(grasp[3])
+    rotation = grasp[4:13].reshape(3, 3)
+    center = grasp[13:16]
+    color = np.asarray((float(np.clip(score, 0.0, 1.0)), 0.15, float(1.0 - np.clip(score, 0.0, 1.0))), dtype=np.float64)
+
+    finger_width = max(float(thickness), 1.0e-4)
+    height = finger_width
+    tail_length = 0.04
+    depth_base = 0.02
+
+    left = _create_mesh_box(depth + depth_base + finger_width, finger_width, height)
+    right = _create_mesh_box(depth + depth_base + finger_width, finger_width, height)
+    bottom = _create_mesh_box(finger_width, width, height)
+    tail = _create_mesh_box(tail_length, finger_width, height)
+
+    left_points = np.asarray(left.vertices)
+    right_points = np.asarray(right.vertices)
+    bottom_points = np.asarray(bottom.vertices)
+    tail_points = np.asarray(tail.vertices)
+
+    left_points[:, 0] -= depth_base + finger_width
+    left_points[:, 1] -= width / 2.0 + finger_width
+    left_points[:, 2] -= height / 2.0
+
+    right_points[:, 0] -= depth_base + finger_width
+    right_points[:, 1] += width / 2.0
+    right_points[:, 2] -= height / 2.0
+
+    bottom_points[:, 0] -= finger_width + depth_base
+    bottom_points[:, 1] -= width / 2.0
+    bottom_points[:, 2] -= height / 2.0
+
+    tail_points[:, 0] -= tail_length + finger_width + depth_base
+    tail_points[:, 1] -= finger_width / 2.0
+    tail_points[:, 2] -= height / 2.0
+
+    vertices = np.concatenate([left_points, right_points, bottom_points, tail_points], axis=0)
+    vertices = vertices @ rotation.T + center[None, :]
+    triangles = np.concatenate(
+        [
+            np.asarray(left.triangles, dtype=np.int32),
+            np.asarray(right.triangles, dtype=np.int32) + 8,
+            np.asarray(bottom.triangles, dtype=np.int32) + 16,
+            np.asarray(tail.triangles, dtype=np.int32) + 24,
+        ],
+        axis=0,
+    )
+    colors = np.tile(color.reshape(1, 3), (vertices.shape[0], 1))
+
+    gripper = o3d.geometry.TriangleMesh()
+    gripper.vertices = o3d.utility.Vector3dVector(vertices.astype(np.float64))
+    gripper.triangles = o3d.utility.Vector3iVector(triangles)
+    gripper.vertex_colors = o3d.utility.Vector3dVector(colors)
+    gripper.compute_vertex_normals()
+    return gripper
+
+
+def _grasp_group_to_thin_geometries(
+    grasp_group: GraspGroup,
+    *,
+    gripper_line_width: float = RAW_SAMPLER_GRIPPER_LINE_WIDTH,
+) -> list[Any]:
+    grasp_array = np.asarray(grasp_group.grasp_group_array, dtype=np.float32).reshape(-1, 17)
+    if grasp_array.shape[0] == 0:
+        return []
+    return [_make_thin_gripper_mesh(grasp_row, thickness=gripper_line_width) for grasp_row in grasp_array]
+
+
 def _selection_stem(scene_id: str, frame_id: str, object_id: int, suffix: str) -> str:
     return f"{scene_id}_{frame_id}_object_{int(object_id):03d}_{suffix}"
 
@@ -294,12 +422,15 @@ class PredictionVisualizationData:
     object_cloud_geometry: Any
     object_sampled_cloud_geometry: Any
     local_axes_geometry: Any
+    raw_top_sampler_grasp_group_camera: GraspGroup
+    raw_top_sampler_geometries_camera: list[Any]
     top_grasp_group_local: GraspGroup
     best_grasp_group_local: GraspGroup
     best_grasp_group_camera: GraspGroup
     top_grasp_geometries_local: list[Any]
     best_grasp_geometries_local: list[Any]
     best_grasp_geometries_camera: list[Any]
+    best_franka_geometries_camera: list[Any]
     prediction: SixDoFGraspPolicyOutput
     sampling: PointCloudSamplingResult
     prediction_source: str
@@ -334,7 +465,7 @@ def prepare_prediction_visualization_data(
     refiner_num_steps: int = 10,
     refiner_step_size: float = 0.005,
     refiner_translation_radius: float = 0.2,
-    refiner_width_range: tuple[float, float] | list[float] = (0.0, 0.08),
+    refiner_width_range: tuple[float, float] | list[float] = (REAL_GRIPPER_WIDTH_MIN, REAL_GRIPPER_WIDTH_MAX),
     selection_mode: str | None = None,
     oracle_fric_coef_thresh: float = 0.4,
     oracle_distance_weight: float = 20.0,
@@ -354,6 +485,7 @@ def prepare_prediction_visualization_data(
     collision_post_refine_check: bool = True,
     pre_collision_filter: dict[str, object] | None = None,
     final_collision_filter: dict[str, object] | None = None,
+    franka_urdf_path: str | Path = "assets/franka_hand_only/franka_hand.urdf",
 ) -> PredictionVisualizationData:
     frame = load_rgbd_frame(dataset_root=dataset_root, scene_id=scene_id, frame_id=frame_id, camera=camera)
     if int(object_id) not in frame.object_ids:
@@ -503,6 +635,28 @@ def prepare_prediction_visualization_data(
         collision_points=scene_points,
     )
 
+    raw_sampler_scores = np.asarray(prediction.sampled_scores, dtype=np.float32).reshape(-1)
+    raw_sampler_grasps_local = np.asarray(prediction.sampled_grasps_local, dtype=np.float32).reshape(-1, 10)
+    raw_top_limit = min(RAW_SAMPLER_TOP_K, int(raw_sampler_grasps_local.shape[0]))
+    if raw_top_limit > 0:
+        raw_top_order = np.argsort(raw_sampler_scores)[::-1][:raw_top_limit]
+        raw_top_sampler_grasps_local = raw_sampler_grasps_local[raw_top_order]
+        raw_top_sampler_scores = raw_sampler_scores[raw_top_order]
+    else:
+        raw_top_sampler_grasps_local = np.zeros((0, 10), dtype=np.float32)
+        raw_top_sampler_scores = np.zeros((0,), dtype=np.float32)
+    raw_top_sampler_grasps_camera = _grasp_repr_local_to_camera(
+        raw_top_sampler_grasps_local,
+        object_crop.T_local_to_cam,
+    )
+    raw_top_sampler_grasp_group_camera = _grasp_repr_to_grasp_group(
+        raw_top_sampler_grasps_camera,
+        score=raw_top_sampler_scores,
+        object_id=int(object_id),
+        gripper_depth=policy.gripper_depth,
+        gripper_height=policy.gripper_height,
+    )
+
     top_limit = min(int(top_k), int(prediction.grasps_local.shape[0]))
     top_grasps_local = prediction.grasps_local[:top_limit]
     top_scores = prediction.scores[:top_limit]
@@ -559,12 +713,18 @@ def prepare_prediction_visualization_data(
         object_cloud_geometry=make_open3d_point_cloud(points=object_crop.points_local, rgb=object_crop.colors),
         object_sampled_cloud_geometry=make_open3d_point_cloud(points=sampled_points_local, rgb=sampling.colors),
         local_axes_geometry=_import_open3d()[0].geometry.TriangleMesh.create_coordinate_frame(size=float(axes_scale), origin=[0.0, 0.0, 0.0]),
+        raw_top_sampler_grasp_group_camera=raw_top_sampler_grasp_group_camera,
+        raw_top_sampler_geometries_camera=_grasp_group_to_thin_geometries(raw_top_sampler_grasp_group_camera),
         top_grasp_group_local=top_grasp_group_local,
         best_grasp_group_local=best_grasp_group_local,
         best_grasp_group_camera=best_grasp_group_camera,
         top_grasp_geometries_local=grasp_group_to_open3d_geometries(top_grasp_group_local),
         best_grasp_geometries_local=grasp_group_to_open3d_geometries(best_grasp_group_local),
         best_grasp_geometries_camera=grasp_group_to_open3d_geometries(best_grasp_group_camera),
+        best_franka_geometries_camera=_grasp_group_to_franka_geometries(
+            best_grasp_group_camera,
+            franka_urdf_path=franka_urdf_path,
+        ),
         prediction=prediction,
         sampling=sampling,
         prediction_source="refined" if bool(use_gradient_refine) else "sampler",
@@ -604,7 +764,7 @@ class PredictionPanelVisualizer:
         refiner_num_steps: int = 10,
         refiner_step_size: float = 0.005,
         refiner_translation_radius: float = 0.2,
-        refiner_width_range: tuple[float, float] | list[float] = (0.0, 0.08),
+        refiner_width_range: tuple[float, float] | list[float] = (REAL_GRIPPER_WIDTH_MIN, REAL_GRIPPER_WIDTH_MAX),
         selection_mode: str | None = None,
         oracle_fric_coef_thresh: float = 0.4,
         oracle_distance_weight: float = 20.0,
@@ -624,6 +784,7 @@ class PredictionPanelVisualizer:
         collision_post_refine_check: bool = True,
         pre_collision_filter: dict[str, object] | None = None,
         final_collision_filter: dict[str, object] | None = None,
+        franka_urdf_path: str | Path = "assets/franka_hand_only/franka_hand.urdf",
         scene_width: int = 1680,
         scene_height: int = 980,
         open_window: bool = False,
@@ -677,6 +838,7 @@ class PredictionPanelVisualizer:
         self.collision_post_refine_check = bool(collision_post_refine_check)
         self.pre_collision_filter = {} if pre_collision_filter is None else dict(pre_collision_filter)
         self.final_collision_filter = {} if final_collision_filter is None else dict(final_collision_filter)
+        self.franka_urdf_path = str(resolve_path(franka_urdf_path))
         self.open_window = bool(open_window)
         self.scene_to_frames = list_scene_to_frames(self.dataset_root, self.camera)
         if not self.scene_to_frames:
@@ -760,7 +922,7 @@ class PredictionPanelVisualizer:
         self.controls.add_child(self.info_label)
         self.window.add_child(self.controls)
 
-        self.scene_panel = _ViewPanel(self.window, "Scene Cloud", is_3d=True)
+        self.scene_panel = _ViewPanel(self.window, "Scene Cloud + Raw Sampler Top-10", is_3d=True)
         self.topk_panel = _ViewPanel(self.window, "Local Cloud + Top-K", is_3d=True)
         self.best_local_panel = _ViewPanel(self.window, "Local Cloud + Best", is_3d=True)
         self.best_scene_panel = _ViewPanel(self.window, "Scene Cloud + Best", is_3d=True)
@@ -769,7 +931,7 @@ class PredictionPanelVisualizer:
             self.window.add_child(panel.header)
             self.window.add_child(panel.content)
 
-        self.scene_panel.capture_button.set_on_clicked(lambda: self._capture_3d_panel(self.scene_panel, "prediction_scene"))
+        self.scene_panel.capture_button.set_on_clicked(lambda: self._capture_3d_panel(self.scene_panel, "prediction_raw_sampler_top10_scene"))
         self.topk_panel.capture_button.set_on_clicked(lambda: self._capture_3d_panel(self.topk_panel, "prediction_topk"))
         self.best_local_panel.capture_button.set_on_clicked(lambda: self._capture_3d_panel(self.best_local_panel, "prediction_best_local"))
         self.best_scene_panel.capture_button.set_on_clicked(lambda: self._capture_3d_panel(self.best_scene_panel, "prediction_best_scene"))
@@ -901,6 +1063,7 @@ class PredictionPanelVisualizer:
             collision_post_refine_check=self.collision_post_refine_check,
             pre_collision_filter=self.pre_collision_filter,
             final_collision_filter=self.final_collision_filter,
+            franka_urdf_path=self.franka_urdf_path,
         )
         self.current_data = data
         self._populate_object_selector(data.available_object_ids, data.selection.object_id)
@@ -943,9 +1106,15 @@ class PredictionPanelVisualizer:
     def _update_panels(self, data: PredictionVisualizationData) -> None:
         self.scene_panel.clear_scene()
         self.scene_panel.add_geometry("scene_cloud", data.scene_cloud_geometry, self._scene_material)
-        self.scene_panel.setup_camera(data.scene_points)
+        scene_points = [data.scene_points]
+        for idx, geometry in enumerate(data.raw_top_sampler_geometries_camera):
+            self.scene_panel.add_geometry(f"raw_sampler_grasp_{idx:03d}", geometry, self._mesh_material)
+            scene_points.append(np.asarray(geometry.vertices, dtype=np.float32))
+        self.scene_panel.setup_camera(np.concatenate(scene_points, axis=0))
         self.scene_panel.set_show_axes(False)
-        self.scene_panel.set_title(f"Scene Cloud  points={data.num_scene_points}")
+        self.scene_panel.set_title(
+            f"Scene Cloud + Raw Sampler Top-10  shown={len(data.raw_top_sampler_geometries_camera)}"
+        )
 
         self.topk_panel.clear_scene()
         self.topk_panel.add_geometry("topk_object_cloud", data.object_sampled_cloud_geometry, self._object_material)
@@ -975,12 +1144,12 @@ class PredictionPanelVisualizer:
         self.best_scene_panel.clear_scene()
         self.best_scene_panel.add_geometry("best_scene_cloud", data.scene_cloud_geometry, self._scene_material)
         best_scene_points = [data.scene_points]
-        for idx, geometry in enumerate(data.best_grasp_geometries_camera):
-            self.best_scene_panel.add_geometry(f"best_scene_grasp_{idx:03d}", geometry, self._mesh_material)
+        for idx, geometry in enumerate(data.best_franka_geometries_camera):
+            self.best_scene_panel.add_geometry(f"best_scene_franka_grasp_{idx:03d}", geometry, self._mesh_material)
             best_scene_points.append(np.asarray(geometry.vertices, dtype=np.float32))
         self.best_scene_panel.setup_camera(np.concatenate(best_scene_points, axis=0))
         self.best_scene_panel.set_show_axes(False)
-        self.best_scene_panel.set_title(f"Scene Cloud + Best {data.prediction_source}  object={data.selection.object_id}")
+        self.best_scene_panel.set_title(f"Scene Cloud + Franka Best {data.prediction_source}  object={data.selection.object_id}")
 
     def _capture_3d_panel(self, panel: _ViewPanel, suffix: str) -> None:
         if self.current_data is None:

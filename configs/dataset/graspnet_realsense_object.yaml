@@ -3,7 +3,7 @@ dataset_root: data/graspnet_raw
 camera: realsense
 split: train
 index_path: data/index/graspnet_realsense_frames.jsonl
-processed_root: data/graspnet_pointcloud
+processed_root: data/graspnet_pointcloud_width_0p003_0p08
 sample_level: object
 negative_ratio: 0.5
 hard_negative_ratio: 0.5

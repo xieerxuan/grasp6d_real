@@ -145,6 +145,22 @@ def _normalize_scene_ids(scene_ids: Sequence[str | int] | str | int | None) -> l
     return [normalize_scene_id(value) for value in values]
 
 
+def _make_graspnet_evaluator(*, root: Path, camera: str, scene_ids: Sequence[str | int], split: str):
+    from graspnetAPI import GraspNet, GraspNetEval
+
+    scene_indices = [_scene_int(scene_id) for scene_id in scene_ids]
+    evaluator = GraspNetEval.__new__(GraspNetEval)
+    GraspNet.__init__(
+        evaluator,
+        root=str(root),
+        camera=str(camera),
+        split="custom",
+        sceneIds=scene_indices,
+    )
+    evaluator.split = str(split)
+    return evaluator
+
+
 def _write_json(path: str | Path, payload: dict[str, object]) -> Path:
     resolved = resolve_path(path)
     if resolved is None:
@@ -194,10 +210,13 @@ def run_graspnet_scene_evaluation(
     if not dump_root.is_dir():
         raise FileNotFoundError(f"dump_dir not found: {dump_root}")
 
-    from graspnetAPI import GraspNetEval
-
-    evaluator = GraspNetEval(root=str(root), camera=str(camera), split=str(split))
     normalized_scenes = _normalize_scene_ids(scene_ids)
+    evaluator = _make_graspnet_evaluator(
+        root=root,
+        camera=str(camera),
+        scene_ids=normalized_scenes,
+        split=str(split),
+    )
     result_dir = resolve_path(output_dir) if output_dir is not None else None
     if result_dir is not None:
         result_dir.mkdir(parents=True, exist_ok=True)

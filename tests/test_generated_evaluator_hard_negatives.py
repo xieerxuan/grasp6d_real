@@ -20,19 +20,19 @@ def test_generated_evaluator_generation_defaults_are_bounded() -> None:
     assert args.target_samples == 100000
 
 
-def test_generated_evaluator_labeling_prefers_physical_failures() -> None:
-    generated = np.zeros((4, 10), dtype=np.float32)
+def test_generated_evaluator_labeling_requires_collision_and_far_from_gt() -> None:
+    generated = np.zeros((6, 10), dtype=np.float32)
     nearest = {
-        "distance": np.asarray([0.001, 0.001, 0.10, 0.002], dtype=np.float32),
-        "rotation_error": np.asarray([0.01, 0.01, 0.2, 0.3], dtype=np.float32),
-        "width_error": np.asarray([0.001, 0.001, 0.01, 0.01], dtype=np.float32),
-        "score": np.asarray([0.9, 0.9, 0.9, 0.9], dtype=np.float32),
+        "distance": np.asarray([0.001, 0.10, 0.10, 0.10, 0.10, 0.002], dtype=np.float32),
+        "rotation_error": np.asarray([0.01, 0.2, 0.2, 0.2, 0.2, 0.3], dtype=np.float32),
+        "width_error": np.asarray([0.001, 0.01, 0.01, 0.01, 0.01, 0.01], dtype=np.float32),
+        "score": np.asarray([0.9, 0.9, 0.9, 0.9, 0.9, 0.9], dtype=np.float32),
     }
 
     labels, reasons = _label_generated_grasps(
         generated,
-        collision_mask=np.asarray([True, False, False, False]),
-        empty_mask=np.asarray([False, True, False, False]),
+        collision_mask=np.asarray([True, False, True, False, True, False]),
+        empty_mask=np.asarray([False, True, False, False, True, False]),
         nearest=nearest,
         positive_distance=0.015,
         positive_rotation=math.radians(20.0),
@@ -44,8 +44,15 @@ def test_generated_evaluator_labeling_prefers_physical_failures() -> None:
         keep_positives=True,
     )
 
-    assert labels.tolist() == [0.0, 0.0, 0.0, 1.0]
-    assert reasons == ["collision", "empty", "far_from_gt", "near_gt_positive"]
+    assert labels.tolist() == [-1.0, -1.0, 0.0, -1.0, 0.0, 1.0]
+    assert reasons == [
+        "ignore_ambiguous",
+        "ignore_ambiguous",
+        "collision_far_from_gt",
+        "ignore_ambiguous",
+        "collision_empty_far_from_gt",
+        "near_gt_positive",
+    ]
 
 
 def test_generated_evaluator_labeling_ignores_positives_by_default() -> None:

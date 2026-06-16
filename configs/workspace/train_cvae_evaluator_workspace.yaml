@@ -7,6 +7,25 @@ defaults:
 
 name: train_cvae_evaluator_rs_regularized
 
+dataset:
+  processed_root: data/graspnet_pointcloud_width_0p003_0p08
+  # Optional on-generator hard-negative dataset produced by
+  # grasp6d_real.scripts.generate_evaluator_hard_negatives.
+  # Disabled by default to keep the original evaluator baseline reproducible.
+  generated:
+    enabled: false
+    root: data/graspnet_generated_evaluator_pointnet2_width_0p003_0p08
+    split: train
+    max_samples: null
+    include_in_val: false
+    val_max_samples: null
+    balanced:
+      enabled: true
+      epoch_size: null
+      positive_fraction: 0.5
+      synthetic_negative_fraction: 0.4
+      generated_negative_fraction: 0.6
+
 workspace:
   _target_: grasp6d_real.workspace.train_cvae_evaluator_workspace.TrainCVAEEvaluatorWorkspace
   output_dir: outputs/${name}
@@ -62,24 +81,6 @@ checkpoint:
   save_top_k: 3
   resume_path: null
   overwrite: false
-
-# Optional on-generator hard-negative dataset produced by
-# grasp6d_real.scripts.generate_evaluator_hard_negatives.
-# Disabled by default to keep the original evaluator baseline reproducible.
-dataset:
-  generated:
-    enabled: false
-    root: data/graspnet_generated_evaluator
-    split: train
-    max_samples: null
-    include_in_val: false
-    val_max_samples: null
-    balanced:
-      enabled: true
-      epoch_size: null
-      positive_fraction: 0.5
-      synthetic_negative_fraction: 0.4
-      generated_negative_fraction: 0.6
 
 hydra:
   run:

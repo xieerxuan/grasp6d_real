@@ -2,4 +2,4 @@ name: grasp_refiner
 num_steps: 10
 step_size: 0.005
 translation_radius: 0.2
-width_range: [0.0, 0.08]
+width_range: [0.003, 0.08]

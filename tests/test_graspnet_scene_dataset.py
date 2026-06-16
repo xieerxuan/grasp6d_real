@@ -70,3 +70,19 @@ def test_scene_dataset_filters_index_records_without_loading_frames(tmp_path: Pa
     assert dataset.records[0].frame_id == "0007"
     assert dataset.records[0].object_ids == [3]
     assert dataset.summary()["scene_ids"] == ["scene_0025"]
+
+
+def test_scene_dataset_max_frames_zero_is_empty(tmp_path: Path) -> None:
+    index_path = tmp_path / "index.jsonl"
+    _write_index(index_path)
+
+    dataset = GraspNetSceneDataset(
+        dataset_root=tmp_path,
+        index_path=index_path,
+        split="test",
+        camera="realsense",
+        max_frames=0,
+    )
+
+    assert len(dataset) == 0
+    assert dataset.summary()["num_frames"] == 0
