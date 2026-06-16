@@ -6,3 +6,6 @@
 __pycache__/
 .pytest_cache/
 assets/
+*.log
+.codex/
+.agents/
